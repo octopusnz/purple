@@ -1,0 +1,85 @@
+/* =========================================================================
+    Purple
+    https://github.com/octopusnz/purple
+    Copyright (c) 2026 Jacob Doherty
+    SPDX-License-Identifier: MIT
+    File: tilemap.h
+    Description: Tile map parsing, tile/box collision queries, warp (room
+                 transition) triggers, NPC placement, and item placement
+========================================================================= */
+
+#ifndef TILEMAP_H
+#define TILEMAP_H
+
+#include <raylib/raylib.h>
+
+#define TILEMAP_MAX_WIDTH 64
+#define TILEMAP_MAX_HEIGHT 64
+#define TILEMAP_MAX_WARPS 16
+#define TILEMAP_MAX_NPCS 8
+#define TILEMAP_MAX_ITEMS 8
+#define TILEMAP_MAX_PATH_LEN 64
+#define TILEMAP_MAX_ITEM_NAME_LEN 32
+
+typedef struct {
+    int triggerX, triggerY;                // tile coords in *this* map
+    char destMap[TILEMAP_MAX_PATH_LEN];    // resource subpath, e.g. "maps/room2.map"
+    int destTileX, destTileY;              // tile coords to spawn at in destMap
+} Warp;
+
+typedef struct {
+    int tileX, tileY;                      // tile coords in *this* map
+    char dialogueFile[TILEMAP_MAX_PATH_LEN]; // resource subpath, e.g. "dialogue/npc1.txt"
+} Npc;
+
+typedef struct {
+    int tileX, tileY;                      // tile coords in *this* map
+    int itemId;                            // unique across all maps by authoring convention
+    char name[TILEMAP_MAX_ITEM_NAME_LEN];  // display name, e.g. "Rusty Key"
+} Item;
+
+typedef struct {
+    int width;   // 0 when unloaded/invalid
+    int height;  // 0 when unloaded/invalid
+    unsigned char tiles[TILEMAP_MAX_HEIGHT][TILEMAP_MAX_WIDTH];      // visual tile id
+    unsigned char collision[TILEMAP_MAX_HEIGHT][TILEMAP_MAX_WIDTH];  // 0 walkable, 1 solid
+    int warpCount;
+    Warp warps[TILEMAP_MAX_WARPS];
+    int npcCount;
+    Npc npcs[TILEMAP_MAX_NPCS];
+    int itemCount;
+    Item items[TILEMAP_MAX_ITEMS];
+} TileMap;
+
+// Parse a map from a text file at path into *map. Returns 1 on success.
+// On any failure (missing file, bad header, wrong dimensions, non-numeric or
+// out-of-range cell, wrong row/column count, malformed WARPS, NPCS, or
+// ITEMS section) returns 0 and zeroes *map (width = height = 0) rather than
+// leaving a partially-populated map.
+int LoadTileMap(TileMap *map, const char *path);
+
+// True if tile (tx,ty) is solid. Out-of-bounds coordinates are solid (a
+// player can't walk off the edge of the map). A NULL map is solid.
+int IsTileSolid(const TileMap *map, int tx, int ty);
+
+// True if the world-space axis-aligned box overlaps any solid tile, given
+// the pixel size of one tile. A NULL map, or a box with any non-finite
+// (NaN/Inf) field, is treated as solid (fail closed).
+int BoxCollidesTileMap(const TileMap *map, Rectangle box, float tileSize);
+
+// Returns the warp triggered at tile (tx,ty), or NULL if there isn't one.
+// The returned pointer aliases map->warps and is valid as long as map is.
+// A NULL map returns NULL.
+const Warp* FindWarpAt(const TileMap *map, int tx, int ty);
+
+// Returns the NPC standing at tile (tx,ty), or NULL if there isn't one.
+// The returned pointer aliases map->npcs and is valid as long as map is.
+// A NULL map returns NULL.
+const Npc* FindNpcAt(const TileMap *map, int tx, int ty);
+
+// Returns the item placed at tile (tx,ty), or NULL if there isn't one.
+// The returned pointer aliases map->items and is valid as long as map is.
+// A NULL map returns NULL.
+const Item* FindItemAt(const TileMap *map, int tx, int ty);
+
+#endif // TILEMAP_H

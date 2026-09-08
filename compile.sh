@@ -151,7 +151,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-asan ---"
-        gcc main.c ball.c paddle.c resource.c leaderboard.c -o build/main-asan \
+        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c -o build/main-asan \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -162,7 +162,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-ubsan ---"
-        gcc main.c ball.c paddle.c resource.c leaderboard.c -o build/main-ubsan \
+        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c -o build/main-ubsan \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -173,7 +173,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-valgrind ---"
-        gcc main.c ball.c paddle.c resource.c leaderboard.c -o build/main-valgrind \
+        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c -o build/main-valgrind \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -216,7 +216,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Started: $(date)"
         echo ""
         echo "--- Building main-clang ---"
-        clang main.c ball.c paddle.c resource.c leaderboard.c -o build/main-clang \
+        clang main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c -o build/main-clang \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 -std=c99 -pipe \
             -lraylib -lm -lpthread -ldl -lrt -lX11 2>&1
@@ -235,13 +235,13 @@ if [ "$DEBUG_MODE" = true ]; then
 elif [ "$TEST_MODE" = true ]; then
     # Test build
     echo "Compiling tests..."
-    gcc ball.c paddle.c resource.c leaderboard.c \
+    gcc resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c \
         /usr/local/include/unity/unity.c test/test.c \
         -o build/test_runner -Wall -Wextra -Wpedantic -std=c99 -pipe -I. \
         -lraylib -lm -lpthread -ldl -lrt -lX11
 elif [ "$FUZZ_MODE" = false ] && [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ]; then
     # Production build with size optimizations
-    gcc main.c ball.c paddle.c resource.c leaderboard.c -o build/main \
+    gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c -o build/main \
         -Wall -Wextra -Wpedantic -std=c99 -Os -s -flto=auto -pipe \
         -ffunction-sections -fdata-sections -fomit-frame-pointer \
         -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -265,7 +265,7 @@ if [ "$DEBUG_MODE" = true ]; then
             --verbose --force --suppress=missingIncludeSystem \
             --suppress=staticFunction:resource.c --std=c99 \
             --checkers-report="$CHECKERS_REPORT" \
-            main.c ball.c paddle.c leaderboard.c resource.c 2>&1 || true
+            main.c leaderboard.c resource.c tilemap.c actor.c dialogue.c savegame.c 2>&1 || true
         echo ""
         echo "=== Checkers Report ==="
         cat "$CHECKERS_REPORT"
@@ -290,7 +290,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Clang-Tidy Version: $(clang-tidy --version 2>&1 | grep -i 'version' | head -1)"
         echo "Started: $(date)"
         echo ""
-        clang-tidy main.c ball.c paddle.c resource.c leaderboard.c -- \
+        clang-tidy main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c -- \
             -std=c99 -I. -I/usr/include 2>&1 || true
         echo ""
         echo "Completed: $(date)"
@@ -312,8 +312,8 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Clang Version: $(clang --version 2>&1 | grep -i 'version' | head -1)"
         echo "Started: $(date)"
         echo ""
-        scan-build -o build/scan-build-results gcc main.c ball.c paddle.c \
-            resource.c leaderboard.c -o /dev/null -std=c99 \
+        scan-build -o build/scan-build-results gcc main.c \
+            resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c -o /dev/null -std=c99 \
             -lraylib -lm -lpthread -ldl -lrt -lX11 2>&1 || true
         echo ""
         echo "Completed: $(date)"
@@ -466,7 +466,7 @@ elif [ "$FUZZ_MODE" = true ]; then
     fi
 
     # Start the progress indicator (prints one line per new target)
-    fuzz_progress "$FUZZ_LOG" 14 &
+    fuzz_progress "$FUZZ_LOG" 10 &
     FUZZ_PROGRESS_PID=$!
 
     {
@@ -474,32 +474,8 @@ elif [ "$FUZZ_MODE" = true ]; then
         echo "Clang Version: $(clang --version | head -1)"
         echo "Started: $(date)"
         echo ""
-        echo "--- Building fuzz_ball_collision target ---"
-        clang ball.c fuzz/fuzz_ball_collision.c -o build/fuzz_ball_collision \
-            -fsanitize=fuzzer,address,undefined \
-            -fsanitize-coverage=inline-8bit-counters,indirect-calls \
-            -std=c99 -Wall -Wextra -g -O1 2>&1
-        echo ""
-        echo "--- Building fuzz_paddle_position target ---"
-        clang paddle.c fuzz/fuzz_paddle_position.c -o build/fuzz_paddle_position \
-            -fsanitize=fuzzer,address,undefined \
-            -fsanitize-coverage=inline-8bit-counters,indirect-calls \
-            -std=c99 -Wall -Wextra -g -O1 2>&1
-        echo ""
         echo "--- Building fuzz_leaderboard target ---"
         clang leaderboard.c fuzz/fuzz_leaderboard.c -o build/fuzz_leaderboard \
-            -fsanitize=fuzzer,address,undefined \
-            -fsanitize-coverage=inline-8bit-counters,indirect-calls \
-            -std=c99 -Wall -Wextra -g -O1 2>&1
-        echo ""
-        echo "--- Building fuzz_ai_paddle target ---"
-        clang paddle.c fuzz/fuzz_ai_paddle.c -o build/fuzz_ai_paddle \
-            -fsanitize=fuzzer,address,undefined \
-            -fsanitize-coverage=inline-8bit-counters,indirect-calls \
-            -std=c99 -Wall -Wextra -g -O1 2>&1
-        echo ""
-        echo "--- Building fuzz_game_physics target ---"
-        clang ball.c paddle.c fuzz/fuzz_game_physics.c -o build/fuzz_game_physics \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 2>&1
@@ -522,82 +498,50 @@ elif [ "$FUZZ_MODE" = true ]; then
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 2>&1
         echo ""
-        echo "--- Building fuzz_speed_scaling target ---"
-        clang ball.c fuzz/fuzz_speed_scaling.c -o build/fuzz_speed_scaling \
-            -fsanitize=fuzzer,address,undefined \
-            -fsanitize-coverage=inline-8bit-counters,indirect-calls \
-            -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
-        echo ""
         echo "--- Building fuzz_initials_roundtrip target ---"
         clang leaderboard.c fuzz/fuzz_initials_roundtrip.c -o build/fuzz_initials_roundtrip \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
-        echo "--- Building fuzz_ball_wall_sequence target ---"
-        clang ball.c fuzz/fuzz_ball_wall_sequence.c -o build/fuzz_ball_wall_sequence \
+        echo "--- Building fuzz_tilemap_parse target ---"
+        clang tilemap.c fuzz/fuzz_tilemap_parse.c -o build/fuzz_tilemap_parse \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
-        echo "--- Building fuzz_paddle_sequence target ---"
-        clang paddle.c fuzz/fuzz_paddle_sequence.c -o build/fuzz_paddle_sequence \
+        echo "--- Building fuzz_actor_move target ---"
+        clang tilemap.c actor.c fuzz/fuzz_actor_move.c -o build/fuzz_actor_move \
+            -fsanitize=fuzzer,address,undefined \
+            -fsanitize-coverage=inline-8bit-counters,indirect-calls \
+            -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
+        echo ""
+        echo "--- Building fuzz_actor_animation target ---"
+        clang tilemap.c actor.c fuzz/fuzz_actor_animation.c -o build/fuzz_actor_animation \
+            -fsanitize=fuzzer,address,undefined \
+            -fsanitize-coverage=inline-8bit-counters,indirect-calls \
+            -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
+        echo ""
+        echo "--- Building fuzz_dialogue_parse target ---"
+        clang dialogue.c fuzz/fuzz_dialogue_parse.c -o build/fuzz_dialogue_parse \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 2>&1
         echo ""
-        echo "--- Building fuzz_ball_spin_sequence target ---"
-        clang ball.c fuzz/fuzz_ball_spin_sequence.c -o build/fuzz_ball_spin_sequence \
+        echo "--- Building fuzz_savegame_load target ---"
+        clang savegame.c fuzz/fuzz_savegame_load.c -o build/fuzz_savegame_load \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
-            -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
-        echo ""
-        echo "--- Building fuzz_ball_update target ---"
-        clang ball.c fuzz/fuzz_ball_update.c -o build/fuzz_ball_update \
-            -fsanitize=fuzzer,address,undefined \
-            -fsanitize-coverage=inline-8bit-counters,indirect-calls \
-            -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
+            -std=c99 -Wall -Wextra -g -O1 2>&1
         echo ""
         # Count initial corpus files
         INITIAL_CORPUS_COUNT=$(find fuzz/corpus -type f 2>/dev/null | wc -l)
         echo "Corpus count: $INITIAL_CORPUS_COUNT"
         echo ""
-        echo "--- Running ball collision fuzzer ($FUZZ_DESC) ---"
-        timeout $FUZZ_TIMEOUT ./build/fuzz_ball_collision \
-            -max_len=44 \
-            -artifact_prefix=build/fuzz_artifacts/ball_ \
-            -use_value_profile=1 \
-            -timeout=2 \
-            fuzz/corpus/ 2>&1 || true
-        echo ""
-        echo "--- Running paddle position fuzzer ($FUZZ_DESC) ---"
-        timeout $FUZZ_TIMEOUT ./build/fuzz_paddle_position \
-            -max_len=32 \
-            -artifact_prefix=build/fuzz_artifacts/paddle_ \
-            -use_value_profile=1 \
-            -timeout=2 \
-            fuzz/corpus/ 2>&1 || true
-        echo ""
         echo "--- Running leaderboard fuzzer ($FUZZ_DESC) ---"
         timeout $FUZZ_TIMEOUT ./build/fuzz_leaderboard \
             -max_len=80 \
             -artifact_prefix=build/fuzz_artifacts/leaderboard_ \
-            -use_value_profile=1 \
-            -timeout=2 \
-            fuzz/corpus/ 2>&1 || true
-        echo ""
-        echo "--- Running AI paddle fuzzer ($FUZZ_DESC) ---"
-        timeout $FUZZ_TIMEOUT ./build/fuzz_ai_paddle \
-            -max_len=32 \
-            -artifact_prefix=build/fuzz_artifacts/ai_ \
-            -use_value_profile=1 \
-            -timeout=2 \
-            fuzz/corpus/ 2>&1 || true
-        echo ""
-        echo "--- Running game physics fuzzer ($FUZZ_DESC) ---"
-        timeout $FUZZ_TIMEOUT ./build/fuzz_game_physics \
-            -max_len=65 \
-            -artifact_prefix=build/fuzz_artifacts/physics_ \
             -use_value_profile=1 \
             -timeout=2 \
             fuzz/corpus/ 2>&1 || true
@@ -626,14 +570,6 @@ elif [ "$FUZZ_MODE" = true ]; then
             -timeout=2 \
             fuzz/corpus/ 2>&1 || true
         echo ""
-        echo "--- Running speed scaling fuzzer ($FUZZ_DESC) ---"
-        timeout $FUZZ_TIMEOUT ./build/fuzz_speed_scaling \
-            -max_len=14 \
-            -artifact_prefix=build/fuzz_artifacts/speed_ \
-            -use_value_profile=1 \
-            -timeout=2 \
-            fuzz/corpus/ 2>&1 || true
-        echo ""
         echo "--- Running initials roundtrip fuzzer ($FUZZ_DESC) ---"
         timeout $FUZZ_TIMEOUT ./build/fuzz_initials_roundtrip \
             -max_len=96 \
@@ -642,36 +578,44 @@ elif [ "$FUZZ_MODE" = true ]; then
             -timeout=2 \
             fuzz/corpus/ 2>&1 || true
         echo ""
-        echo "--- Running ball wall sequence fuzzer ($FUZZ_DESC) ---"
-        timeout $FUZZ_TIMEOUT ./build/fuzz_ball_wall_sequence \
-            -max_len=22 \
-            -artifact_prefix=build/fuzz_artifacts/wall_ \
+        echo "--- Running tilemap parse fuzzer ($FUZZ_DESC) ---"
+        timeout $FUZZ_TIMEOUT ./build/fuzz_tilemap_parse \
+            -max_len=2048 \
+            -artifact_prefix=build/fuzz_artifacts/tilemap_ \
             -use_value_profile=1 \
             -timeout=2 \
             fuzz/corpus/ 2>&1 || true
         echo ""
-        echo "--- Running paddle sequence fuzzer ($FUZZ_DESC) ---"
-        timeout $FUZZ_TIMEOUT ./build/fuzz_paddle_sequence \
-            -max_len=512 \
-            -artifact_prefix=build/fuzz_artifacts/pseq_ \
+        echo "--- Running actor move fuzzer ($FUZZ_DESC) ---"
+        timeout $FUZZ_TIMEOUT ./build/fuzz_actor_move \
+            -max_len=32 \
+            -artifact_prefix=build/fuzz_artifacts/actor_ \
             -use_value_profile=1 \
             -timeout=2 \
             fuzz/corpus/ 2>&1 || true
         echo ""
-        echo "--- Running ball spin sequence fuzzer ($FUZZ_DESC) ---"
-        timeout $FUZZ_TIMEOUT ./build/fuzz_ball_spin_sequence \
-            -max_len=41 \
-            -artifact_prefix=build/fuzz_artifacts/spin_ \
+        echo "--- Running actor animation fuzzer ($FUZZ_DESC) ---"
+        timeout $FUZZ_TIMEOUT ./build/fuzz_actor_animation \
+            -max_len=64 \
+            -artifact_prefix=build/fuzz_artifacts/actor_anim_ \
             -use_value_profile=1 \
             -timeout=2 \
             fuzz/corpus/ 2>&1 || true
         echo ""
-        echo "--- Running ball update fuzzer ($FUZZ_DESC) ---"
-        timeout $FUZZ_TIMEOUT ./build/fuzz_ball_update \
-            -max_len=24 \
-            -artifact_prefix=build/fuzz_artifacts/ball_update_ \
+        echo "--- Running dialogue parse fuzzer ($FUZZ_DESC) ---"
+        timeout $FUZZ_TIMEOUT ./build/fuzz_dialogue_parse \
+            -max_len=1024 \
+            -artifact_prefix=build/fuzz_artifacts/dialogue_ \
             -use_value_profile=1 \
             -timeout=2 \
+            fuzz/corpus/ 2>&1 || true
+        echo ""
+        echo "--- Running savegame load fuzzer ($FUZZ_DESC) ---"
+        timeout $FUZZ_TIMEOUT ./build/fuzz_savegame_load \
+            -max_len=2048 \
+            -artifact_prefix=build/fuzz_artifacts/savegame_ \
+            -use_value_profile=1 \
+            -timeout=5 \
             fuzz/corpus/ 2>&1 || true
         echo ""
         # Count final corpus files and display statistics

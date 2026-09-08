@@ -1,6 +1,11 @@
 # Purple
 
-A classic Pong game implementation in C using Raylib, featuring AI opponent, dynamic difficulty, and persistent leaderboards.
+A 2D top-down action-adventure game in C using Raylib. **In active development**: this
+started as a Pong clone and is being pivoted into an adventure game (tile-based maps,
+free player movement, a scrolling camera, room transitions, NPCs with dialogue, items
+with a save file), reusing its raylib setup and its heavy test/fuzz/static-analysis
+discipline. Currently: walk around a room, talk to an NPC, collect an item, and move
+between two connected rooms, with progress saved automatically — no combat yet.
 
 ## Requirements
 
@@ -62,42 +67,58 @@ After building, run the game:
 
 ## Controls
 
-- **Arrow Up/Down**: Move player paddle
-- **Space**: Start game (from start screen)
-- **Enter**: Submit initials (after winning)
-- **Backspace**: Delete initials characters
-- **A-Z**: Enter initials (automatically capitalized)
+- **Arrow Up/Down/Left/Right**: Move the player (one axis at a time, classic no-diagonal movement)
+- **Enter**: Interact with an NPC you're facing, and advance/close dialogue
 
 ## Gameplay
 
-- First player to **5 points** wins
-- Ball speed increases gradually as total points accumulate
-- Hitting the ball near paddle edges adds vertical spin
-- AI automatically records wins; players enter initials
-- Leaderboard shows top 10 fastest wins sorted by completion time
+- Walk around a room; solid tiles (walls, obstacles) block movement
+- The player is an animated sprite (placeholder art) with a directional walk cycle
+- The camera scrolls to follow the player, clamped to the room's edges
+- Walking onto a door tile fades to black, loads the connected room, and fades back in;
+  `room1.map` and `room2.map` are connected by one door each
+- Face an NPC and press Enter to talk; press Enter again to advance each line and close
+  the dialogue box
+- Walk onto an item to collect it automatically; a short "Got: ..." message confirms the
+  pickup, and the item count shows in the top-left corner
+- Progress (current room, spawn point, and collected items) is saved automatically after
+  every pickup and every room transition, and resumed automatically on next launch
+- No combat yet — that's planned next
 
 ## Project Structure
 
 ```text
 purple/
-├── main.c                   # Game loop, state management, and rendering
-├── ball.c/h                 # Ball physics and collision detection
-├── paddle.c/h               # Paddle movement and AI logic
-├── leaderboard.c/h          # Leaderboard persistence and sorting
+├── main.c                   # Game loop and rendering
+├── actor.c/h                # Actor movement and tile collision resolution
+├── tilemap.c/h              # Tile map parsing, tile/box collision, warp/NPC/item queries
+├── dialogue.c/h              # Dialogue script parsing
+├── savegame.c/h              # Save-game persistence (room, spawn tile, collected items)
+├── leaderboard.c/h          # Leaderboard persistence and sorting (dormant: not
+│                             # currently used by main.c; kept in case a future win
+│                             # condition wants a "fastest completion" leaderboard again)
 ├── resource.c/h             # Resource file discovery with fallback paths
 ├── compile.sh               # Build script with multiple modes (production/debug/test/fuzz)
 ├── .github/
 │   └── copilot-instructions.md  # GitHub Copilot configuration
 ├── fuzz/
 │   ├── corpus/              # Persistent fuzzing corpus (test cases)
-│   ├── fuzz_ball_collision.c      # Ball/paddle collision fuzzer
-│   ├── fuzz_paddle_position.c     # Paddle boundary fuzzer
+│   ├── fuzz_actor_move.c          # Actor movement/collision fuzzer
+│   ├── fuzz_actor_animation.c     # Actor walk-cycle animation fuzzer
+│   ├── fuzz_tilemap_parse.c       # Tile map file parser fuzzer (incl. WARPS/NPCS)
+│   ├── fuzz_dialogue_parse.c      # Dialogue script parser fuzzer
+│   ├── fuzz_savegame_load.c       # Save-game file parser fuzzer
 │   ├── fuzz_leaderboard.c         # Leaderboard sorting fuzzer
-│   ├── fuzz_ai_paddle.c           # AI decision making fuzzer
-│   └── fuzz_game_physics.c        # Multi-frame gameplay fuzzer
+│   ├── fuzz_leaderboard_load.c    # Leaderboard file parser fuzzer
+│   ├── fuzz_leaderboard_save.c    # Leaderboard file writer fuzzer
+│   ├── fuzz_initials_roundtrip.c  # Leaderboard initials round-trip fuzzer
+│   └── fuzz_resource_path.c       # Resource path discovery fuzzer
 ├── test/
-│   └── test.c               # Unit tests (104 tests using Unity framework)
+│   └── test.c               # Unit tests (Unity framework)
 ├── resources/
+│   ├── maps/                # Tile map files (custom text format)
+│   ├── dialogue/             # Dialogue scripts (custom text format)
+│   ├── sprites/              # Sprite sheets (currently a generated placeholder)
 │   ├── orbitron/            # Orbitron variable font files
 │   ├── RAY-LICENSE.txt      # Raylib license
 │   ├── UNITY-LICENSE.txt    # Unity test framework license
@@ -105,7 +126,7 @@ purple/
 ├── build/                   # Compiled binaries and artifacts
 │   ├── main                 # Production binary
 │   ├── test_runner          # Test suite binary
-│   ├── fuzz_*               # Fuzzing binaries (5 targets)
+│   ├── fuzz_*               # Fuzzing binaries (10 targets)
 │   └── fuzz_artifacts/      # Crash and leak reports from fuzzing
 └── logs/                    # Debug analysis logs (ASAN, UBSan, Valgrind, etc.)
 ```
@@ -114,12 +135,14 @@ purple/
 
 ### Unit Tests
 
-The project includes 104 comprehensive unit tests covering:
+The project includes unit tests covering:
 
-- Ball physics and collision detection
-- Paddle movement and boundary handling
-- AI paddle logic and edge cases
-- Leaderboard sorting and persistence
+- Actor movement, tile collision resolution, and walk-cycle animation
+- Tile map parsing, including the `WARPS` (room transition), `NPCS`, and `ITEMS` sections
+  (valid and malformed input)
+- Dialogue script parsing (valid and malformed input)
+- Save-game persistence (valid and malformed input)
+- Leaderboard sorting and persistence (dormant module, still fully tested)
 - Resource file discovery
 - NaN/Inf handling and sanitization
 
@@ -131,13 +154,18 @@ Run tests with:
 
 ### Fuzz Test
 
-Five libFuzzer targets provide coverage-guided testing:
+Ten libFuzzer targets provide coverage-guided testing:
 
-1. **fuzz_ball_collision**: Tests ball/paddle collisions, spin mechanics, and pushback
-2. **fuzz_paddle_position**: Tests paddle boundary clamping with various sizes
-3. **fuzz_leaderboard**: Tests entry sorting, max capacity, and edge cases
-4. **fuzz_ai_paddle**: Tests AI decision making and movement
-5. **fuzz_game_physics**: Tests realistic multi-frame gameplay scenarios
+1. **fuzz_actor_move**: Tests actor movement/collision resolution against a tile map
+2. **fuzz_actor_animation**: Tests the walk-cycle animation state machine
+3. **fuzz_tilemap_parse**: Tests the tile map file parser (including the `WARPS`, `NPCS`,
+   and `ITEMS` sections) against malformed input
+4. **fuzz_dialogue_parse**: Tests the dialogue script parser against malformed input
+5. **fuzz_savegame_load**: Tests the save-game file parser against malformed input
+6. **fuzz_leaderboard**: Tests entry sorting, max capacity, and edge cases
+7. **fuzz_leaderboard_load** / **fuzz_leaderboard_save**: Test the leaderboard file format
+8. **fuzz_initials_roundtrip**: Tests leaderboard initials round-tripping
+9. **fuzz_resource_path**: Tests resource path discovery
 
 All fuzzers use AddressSanitizer and UndefinedBehaviorSanitizer for memory safety validation.
 
@@ -155,9 +183,17 @@ Debug mode runs multiple static and dynamic analysis tools:
 
 All logs are saved to `logs/` directory with timestamps.
 
-## Leaderboard
+## Save Game
 
-The leaderboard is stored at `$HOME/.purple/leaderboard.txt` and tracks:
+Progress (current room, spawn tile, and collected items) is stored at
+`$HOME/.purple/save.txt` and loaded automatically on launch; see `savegame.c/h`.
+
+## Leaderboard (dormant)
+
+`leaderboard.c/h` is not currently called by `main.c` (there's no win condition yet to
+record) but is kept, tested, and fuzzed as-is, in case a future win condition wants a
+"fastest completion" leaderboard again. When it was wired up (as the Pong version), it
+stored data at `$HOME/.purple/leaderboard.txt` and tracked:
 
 - Player initials (3 characters)
 - Winner type (P = Player, A = AI)

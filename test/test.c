@@ -4,17 +4,21 @@
     Copyright (c) 2026 Jacob Doherty
     SPDX-License-Identifier: MIT
     File: test.c
-    Description: Unit tests for ball, paddle, leaderboard, and resource modules
+    Description: Unit tests for actor, dialogue, leaderboard, resource, savegame, and
+                 tilemap modules
 ========================================================================= */
 
 #define _DEFAULT_SOURCE
 #define _XOPEN_SOURCE 700
 #include "unity/unity.h"
 #include <raylib/raylib.h>
-#include "../ball.h"
-#include "../paddle.h"
+#include "../actor.h"
+#include "../dialogue.h"
 #include "../leaderboard.h"
 #include "../resource.h"
+#include "../savegame.h"
+#include "../tilemap.h"
+#include <float.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,864 +43,6 @@ void setUp(void) {
 
 void tearDown(void) {
     // Cleanup code runs after each test
-}
-
-// ==================== Ball Collision Tests ====================
-
-void test_IsCollidingVertical_WithNullPointer(void) {
-    int result = IsCollidingVertical(NULL, 600);
-    TEST_ASSERT_FALSE(result);
-}
-
-void test_IsCollidingVertical_ExactlyAtTopEdge(void) {
-    Ball ball = {
-        .position = { 400.0f, 10.0f },
-        .velocity = { 0.0f, 0.0f },
-        .radius = 10.0f
-    };
-    int result = IsCollidingVertical(&ball, 600);
-    TEST_ASSERT_TRUE(result);
-}
-
-void test_IsCollidingVertical_ExactlyAtBottomEdge(void) {
-    Ball ball = {
-        .position = { 400.0f, 590.0f },
-        .velocity = { 0.0f, 0.0f },
-        .radius = 10.0f
-    };
-    int result = IsCollidingVertical(&ball, 600);
-    TEST_ASSERT_TRUE(result);
-}
-
-void test_HandlePaddleCollision_WithNullBall(void) {
-    HandlePaddleCollision(NULL, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    TEST_ASSERT_TRUE(1);  // Should not crash
-}
-
-void test_HandlePaddleCollision_NoCollision(void) {
-    Ball ball = {
-        .position = { 200.0f, 300.0f },
-        .velocity = { 5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    float originalVelX = ball.velocity.x;
-    
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    TEST_ASSERT_EQUAL_FLOAT(originalVelX, ball.velocity.x);  // No change
-}
-
-void test_HandlePaddleCollision_PushesOutRightEdge(void) {
-    // Ball colliding from left, should be pushed to right side
-    Ball ball = {
-        .position = { 35.0f, 300.0f },
-        .velocity = { -5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    
-    // Ball should be pushed out: paddleX(20) + width(15) + radius(8) + pushback(2) = 45
-    TEST_ASSERT_GREATER_THAN(43.0f, ball.position.x);
-    TEST_ASSERT_EQUAL_FLOAT(5.0f, ball.velocity.x);  // Velocity reversed
-}
-
-void test_HandlePaddleCollision_PushesOutLeftEdge(void) {
-    // Ball colliding from right, should be pushed to left side
-    Ball ball = {
-        .position = { 19.0f, 300.0f },
-        .velocity = { 5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    
-    // Ball should be pushed out: paddleX(20) - radius(8) - pushback(2) = 10
-    TEST_ASSERT_LESS_THAN(12.0f, ball.position.x);
-    TEST_ASSERT_EQUAL_FLOAT(-5.0f, ball.velocity.x);  // Velocity reversed
-}
-
-// ==================== Ball Movement Tests ====================
-
-void test_UpdateBallPosition_MovesCorrectly(void) {
-    Ball ball = {
-        .position = { 100.0f, 100.0f },
-        .velocity = { 5.0f, 3.0f },
-        .radius = 10.0f
-    };
-    
-    UpdateBallPosition(&ball);
-    
-    TEST_ASSERT_EQUAL_FLOAT(105.0f, ball.position.x);
-    TEST_ASSERT_EQUAL_FLOAT(103.0f, ball.position.y);
-}
-
-void test_UpdateBallPosition_WithNullPointer(void) {
-    // Should not crash
-    UpdateBallPosition(NULL);
-    TEST_ASSERT_TRUE(1); // If we get here, test passes
-}
-
-void test_UpdateBallPosition_MovesBackwards(void) {
-    Ball ball = {
-        .position = { 100.0f, 100.0f },
-        .velocity = { -5.0f, -3.0f },
-        .radius = 10.0f
-    };
-    
-    UpdateBallPosition(&ball);
-    
-    TEST_ASSERT_EQUAL_FLOAT(95.0f, ball.position.x);
-    TEST_ASSERT_EQUAL_FLOAT(97.0f, ball.position.y);
-}
-
-void test_UpdateBallPosition_WithZeroVelocity(void) {
-    Ball ball = {
-        .position = { 100.0f, 100.0f },
-        .velocity = { 0.0f, 0.0f },
-        .radius = 10.0f
-    };
-    
-    UpdateBallPosition(&ball);
-
-    TEST_ASSERT_EQUAL_FLOAT(100.0f, ball.position.x);
-    TEST_ASSERT_EQUAL_FLOAT(100.0f, ball.position.y);
-}
-
-void test_UpdateBallPosition_NaNVelocityResetsToZero(void) {
-    // NaN velocity must not propagate into position: ordered comparisons
-    // with NaN always return false, so downstream range checks would
-    // silently miss it. UpdateBallPosition resets NaN velocity to 0 first.
-    Ball ball = {
-        .position = { 100.0f, 100.0f },
-        .velocity = { NAN, NAN },
-        .radius = 10.0f
-    };
-
-    UpdateBallPosition(&ball);
-
-    TEST_ASSERT_FLOAT_IS_NOT_NAN(ball.velocity.x);
-    TEST_ASSERT_FLOAT_IS_NOT_NAN(ball.velocity.y);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, ball.velocity.x);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, ball.velocity.y);
-    TEST_ASSERT_EQUAL_FLOAT(100.0f, ball.position.x);
-    TEST_ASSERT_EQUAL_FLOAT(100.0f, ball.position.y);
-}
-
-void test_UpdateBallPosition_InfPositionResetsToZero(void) {
-    // 2e38 + 2e38 = 4e38, which exceeds FLT_MAX (~3.4e38) and overflows to
-    // +Inf in float32 arithmetic. Verifies the isfinite guard on position
-    // resets it rather than letting Inf reach collision/scoring checks.
-    Ball ball = {
-        .position = { 2.0e38f, 2.0e38f },
-        .velocity = { 2.0e38f, 2.0e38f },
-        .radius = 10.0f
-    };
-
-    UpdateBallPosition(&ball);
-
-    TEST_ASSERT_FLOAT_IS_NOT_INF(ball.position.x);
-    TEST_ASSERT_FLOAT_IS_NOT_INF(ball.position.y);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, ball.position.x);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, ball.position.y);
-}
-
-void test_IsCollidingVertical_TopWallEdge(void) {
-    Ball ball = {
-        .position = { 400.0f, 8.0f },
-        .velocity = { 0.0f, -5.0f },
-        .radius = 10.0f
-    };
-    
-    int result = IsCollidingVertical(&ball, 600);
-    TEST_ASSERT_TRUE(result);
-}
-
-void test_IsCollidingVertical_BottomWallEdge(void) {
-    Ball ball = {
-        .position = { 400.0f, 592.0f },
-        .velocity = { 0.0f, 5.0f },
-        .radius = 10.0f
-    };
-    
-    int result = IsCollidingVertical(&ball, 600);
-    TEST_ASSERT_TRUE(result);
-}
-
-void test_IsCollidingVertical_JustInside(void) {
-    Ball ball = {
-        .position = { 400.0f, 20.0f },
-        .velocity = { 0.0f, 0.0f },
-        .radius = 10.0f
-    };
-    
-    int result = IsCollidingVertical(&ball, 600);
-    TEST_ASSERT_FALSE(result);
-}
-
-void test_IsCollidingVertical_NegativePosition(void) {
-    Ball ball = {
-        .position = { 400.0f, -5.0f },
-        .velocity = { 0.0f, 0.0f },
-        .radius = 10.0f
-    };
-    
-    int result = IsCollidingVertical(&ball, 600);
-    TEST_ASSERT_TRUE(result);
-}
-
-void test_IsCollidingVertical_BeyondBottom(void) {
-    Ball ball = {
-        .position = { 400.0f, 650.0f },
-        .velocity = { 0.0f, 0.0f },
-        .radius = 10.0f
-    };
-    
-    int result = IsCollidingVertical(&ball, 600);
-    TEST_ASSERT_TRUE(result);
-}
-
-void test_UpdateBallPosition_LargeVelocity(void) {
-    Ball ball = {
-        .position = { 100.0f, 100.0f },
-        .velocity = { 50.0f, 30.0f },
-        .radius = 10.0f
-    };
-    
-    UpdateBallPosition(&ball);
-    
-    TEST_ASSERT_EQUAL_FLOAT(150.0f, ball.position.x);
-    TEST_ASSERT_EQUAL_FLOAT(130.0f, ball.position.y);
-}
-
-void test_UpdateBallPosition_NegativePosition(void) {
-    Ball ball = {
-        .position = { 10.0f, 10.0f },
-        .velocity = { -20.0f, -20.0f },
-        .radius = 10.0f
-    };
-    
-    UpdateBallPosition(&ball);
-    
-    TEST_ASSERT_EQUAL_FLOAT(-10.0f, ball.position.x);
-    TEST_ASSERT_EQUAL_FLOAT(-10.0f, ball.position.y);
-}
-
-void test_IsCollidingVertical_ZeroScreenHeight(void) {
-    Ball ball = {
-        .position = { 400.0f, 10.0f },
-        .velocity = { 0.0f, 0.0f },
-        .radius = 10.0f
-    };
-    int result = IsCollidingVertical(&ball, 0);
-    TEST_ASSERT_TRUE(result);  // Any positive position collides with 0 height
-}
-
-void test_HandlePaddleCollision_ZeroWidthPaddle(void) {
-    Ball ball = {
-        .position = { 20.0f, 300.0f },
-        .velocity = { -5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    float origVelX = ball.velocity.x;
-    
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 0.0f, 100.0f);
-    
-    // Degenerate case: may or may not collide
-    TEST_ASSERT_TRUE(ball.velocity.x != 0.0f || origVelX == 0.0f);
-}
-
-void test_HandlePaddleCollision_ZeroHeightPaddle(void) {
-    Ball ball = {
-        .position = { 30.0f, 250.0f },
-        .velocity = { -5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 0.0f);
-    
-    // Should handle gracefully (edge case)
-    TEST_ASSERT_TRUE(1);
-}
-
-void test_HandlePaddleCollision_MultipleRapidCollisions(void) {
-    Ball ball = {
-        .position = { 35.0f, 300.0f },
-        .velocity = { -5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    
-    // First collision
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    float firstX = ball.position.x;
-    
-    // Should be pushed out, so second call shouldn't collide
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    
-    // Position should not change on second call (no collision)
-    TEST_ASSERT_EQUAL_FLOAT(firstX, ball.position.x);
-}
-
-void test_HandlePaddleCollision_EdgeOfPaddle(void) {
-    Ball ball = {
-        .position = { 35.0f, 248.0f },  // Just at edge
-        .velocity = { -5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    
-    // Should still collide and reverse
-    TEST_ASSERT_GREATER_THAN(0.0f, ball.velocity.x);
-}
-
-void test_HandlePaddleCollision_SpinAccumulatesOnExistingY(void) {
-    // Ball arrives with existing downward Y velocity and hits top of paddle.
-    // Spin should add to the existing velocity, not replace it.
-    Ball ball = {
-        .position = { 35.0f, 250.0f },  // Top of paddle (paddleY = 250)
-        .velocity = { -5.0f, -2.0f },   // Already moving upward
-        .radius = 8.0f
-    };
-
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-
-    // paddleCenter = 250 + 50 = 300; hitPosition = 250 - 300 = -50
-    // spinFactor = -50 / 50 = -1; spin = -1 * 3 = -3
-    // Expected Y: -2 + (-3) = -5
-    TEST_ASSERT_FLOAT_WITHIN(0.01f, -5.0f, ball.velocity.y);
-}
-
-void test_HandlePaddleCollision_TinyPaddleNoSpinDivisionByZero(void) {
-    // halfHeight = 0.007 < 0.01 triggers the spin guard; Y velocity must not change.
-    Ball ball = {
-        .position = { 35.0f, 300.0f },
-        .velocity = { -5.0f, 2.0f },
-        .radius = 8.0f
-    };
-    float origY = ball.velocity.y;
-
-    // Paddle height 0.015 -> halfHeight 0.0075 -> spin guard active
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 295.0f}, 15.0f, 0.015f);
-
-    TEST_ASSERT_EQUAL_FLOAT(origY, ball.velocity.y);  // No spin applied
-    TEST_ASSERT_EQUAL_FLOAT(5.0f, ball.velocity.x);   // X still reversed
-}
-
-void test_HandlePaddleCollision_SpinClampedAtMaxSpeedY(void) {
-    /* Repeated top-edge hits accumulate spin (+3 each time).  Before the clamp
-     * was added, velocity.y would grow without bound.  After the fix it must
-     * never exceed MAX_BALL_SPEED_Y (15.0f) regardless of how many hits occur.
-     *
-     * Each collision pushes the ball out to x >= 45, so we reset x to 35 before
-     * each hit to keep the ball inside the paddle region.
-     */
-    Ball ball = {
-        .position = { 35.0f, 250.0f },  // Top edge of paddle -> max positive spin
-        .velocity = { -5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    Vector2 paddlePos = { 20.0f, 250.0f };
-
-    for (int i = 0; i < 20; ++i) {
-        ball.position.x = 35.0f;   // Reset inside paddle so collision fires
-        ball.velocity.x = -5.0f;   // Ball must be moving toward paddle
-        HandlePaddleCollision(&ball, paddlePos, 15.0f, 100.0f);
-    }
-
-    TEST_ASSERT_TRUE(ball.velocity.y <= 15.0f);   // Must not exceed cap
-    TEST_ASSERT_TRUE(ball.velocity.y >= -15.0f);  // Cap applies both directions
-}
-
-void test_HandlePaddleCollision_SpinClampedAtMinSpeedY(void) {
-    /* Mirror of test_HandlePaddleCollision_SpinClampedAtMaxSpeedY, but hitting
-     * the BOTTOM edge of the paddle repeatedly to drive velocity.y positive
-     * instead of negative.  gcov branch coverage showed the
-     * "ball->velocity.y > MAX_BALL_SPEED_Y" clamp in HandlePaddleCollision was
-     * never taken by the suite: every existing spin test only pushed
-     * velocity.y toward the negative cap.
-     */
-    Ball ball = {
-        .position = { 35.0f, 350.0f },  // Bottom edge of paddle -> max positive spin
-        .velocity = { -5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    Vector2 paddlePos = { 20.0f, 250.0f };
-
-    for (int i = 0; i < 20; ++i) {
-        ball.position.x = 35.0f;   // Reset inside paddle so collision fires
-        ball.velocity.x = -5.0f;   // Ball must be moving toward paddle
-        HandlePaddleCollision(&ball, paddlePos, 15.0f, 100.0f);
-    }
-
-    TEST_ASSERT_EQUAL_FLOAT(15.0f, ball.velocity.y);  // Clamped to exactly +MAX
-}
-
-void test_HandlePaddleCollision_NaNSpinVelocityResetsToZero(void) {
-    // A NaN incoming Y velocity (e.g. from an earlier NaN velocity bug)
-    // stays NaN once spin is added (NaN + finite = NaN). The isfinite guard
-    // must catch this rather than let NaN escape the clamp comparisons below.
-    Ball ball = {
-        .position = { 35.0f, 250.0f },  // Top of paddle (paddleY = 250)
-        .velocity = { -5.0f, NAN },
-        .radius = 8.0f
-    };
-
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-
-    TEST_ASSERT_FLOAT_IS_NOT_NAN(ball.velocity.y);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, ball.velocity.y);
-}
-
-void test_HandlePaddleCollision_UsesStructDimensionsForGeometry(void) {
-    /* Collision detection uses the paddle dimensions passed as arguments.
-     * A wider paddle (width 50) should collide where the standard 15-wide
-     * paddle would not, confirming the geometry comes from the struct fields
-     * (which main.c now passes as paddle->width / paddle->height) and not
-     * from hard-coded constants.
-     */
-    Ball ball = {
-        .position = { 60.0f, 300.0f },  // x=60, outside a width-15 paddle at x=20
-        .velocity = { -5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    float origVelX = ball.velocity.x;
-
-    // Width 15: ball at x=60 is well outside -> no collision
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    TEST_ASSERT_EQUAL_FLOAT(origVelX, ball.velocity.x);  // No collision
-
-    // Width 50: paddle spans x=20..70, ball at x=60 is inside -> collision
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 50.0f, 100.0f);
-    TEST_ASSERT_EQUAL_FLOAT(-origVelX, ball.velocity.x); // Velocity reversed
-}
-
-void test_HandlePaddleCollision_PushbackPreventsSticking(void) {
-    // Verify ball is pushed far enough to not collide next frame
-    Ball ball = {
-        .position = { 35.0f, 300.0f },
-        .velocity = { -5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    
-    // Ball should be pushed to right edge: 20 + 15 + 8 + 2 = 45
-    TEST_ASSERT_GREATER_OR_EQUAL(45.0f, ball.position.x);
-    
-    // Simulate next frame movement
-    ball.position.x += ball.velocity.x;
-    
-    // Should not be colliding anymore
-    Ball testBall = ball;
-    float originalVelX = testBall.velocity.x;
-    HandlePaddleCollision(&testBall, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    TEST_ASSERT_EQUAL_FLOAT(originalVelX, testBall.velocity.x);
-}
-
-// Paddle tests
-void test_MovePaddleUp_WithNullPointer(void) {
-    MovePaddleUp(NULL);
-    TEST_ASSERT_TRUE(1);  // Should not crash
-}
-
-void test_MovePaddleDown_WithNullPointer(void) {
-    MovePaddleDown(NULL);
-    TEST_ASSERT_TRUE(1);  // Should not crash
-}
-
-void test_StopPaddle_WithNullPointer(void) {
-    StopPaddle(NULL);
-    TEST_ASSERT_TRUE(1);  // Should not crash
-}
-
-void test_MovePaddleUp_SetsNegativeVelocity(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 250.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 0.0f,
-        .score = 0
-    };
-    
-    MovePaddleUp(&paddle);
-    TEST_ASSERT_EQUAL_FLOAT(-6.0f, paddle.velocity);
-}
-
-void test_MovePaddleDown_SetsPositiveVelocity(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 250.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 0.0f,
-        .score = 0
-    };
-    
-    MovePaddleDown(&paddle);
-    TEST_ASSERT_EQUAL_FLOAT(6.0f, paddle.velocity);
-}
-
-void test_StopPaddle_SetsZeroVelocity(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 250.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 6.0f,
-        .score = 0
-    };
-    
-    StopPaddle(&paddle);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, paddle.velocity);
-}
-
-void test_UpdatePaddlePosition_MovesWithVelocity(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 250.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 5.0f,
-        .score = 0
-    };
-    
-    UpdatePaddlePosition(&paddle, 600);
-    TEST_ASSERT_EQUAL_FLOAT(255.0f, paddle.position.y);
-}
-
-void test_UpdatePaddlePosition_ClampsAtTop(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 5.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = -10.0f,
-        .score = 0
-    };
-    
-    UpdatePaddlePosition(&paddle, 600);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, paddle.position.y);
-}
-
-void test_UpdatePaddlePosition_ClampsAtBottom(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 550.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 10.0f,
-        .score = 0
-    };
-    
-    UpdatePaddlePosition(&paddle, 600);
-    TEST_ASSERT_EQUAL_FLOAT(500.0f, paddle.position.y);  // 600 - 100
-}
-
-void test_UpdatePaddlePosition_WithNullPointer(void) {
-    // Should not crash
-    UpdatePaddlePosition(NULL, 600);
-    TEST_ASSERT_TRUE(1);
-}
-
-void test_UpdatePaddlePosition_NaNPositionResetsToTop(void) {
-    // NaN position (NaN + velocity is still NaN) must not survive the clamp
-    // checks below it, since ordered comparisons with NaN always return
-    // false. UpdatePaddlePosition resets it to the top of the screen first.
-    Paddle paddle = {
-        .position = { 20.0f, NAN },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 5.0f,
-        .score = 0
-    };
-
-    UpdatePaddlePosition(&paddle, 600);
-
-    TEST_ASSERT_FLOAT_IS_NOT_NAN(paddle.position.y);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, paddle.position.y);
-}
-
-void test_UpdatePaddlePosition_MultipleFrames(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 250.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 5.0f,
-        .score = 0
-    };
-    
-    UpdatePaddlePosition(&paddle, 600);
-    float firstY = paddle.position.y;
-    TEST_ASSERT_EQUAL_FLOAT(255.0f, firstY);
-    
-    UpdatePaddlePosition(&paddle, 600);
-    TEST_ASSERT_EQUAL_FLOAT(260.0f, paddle.position.y);
-}
-
-void test_UpdatePaddlePosition_StoppingAtBoundary(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 495.0f },  // 5 pixels from bottom (500 = 600 - 100)
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 10.0f,
-        .score = 0
-    };
-    
-    UpdatePaddlePosition(&paddle, 600);
-    TEST_ASSERT_EQUAL_FLOAT(500.0f, paddle.position.y);  // Should clamp, not overshoot
-}
-
-void test_UpdatePaddlePosition_NegativeVelocityAtTop(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 2.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = -10.0f,
-        .score = 0
-    };
-    
-    UpdatePaddlePosition(&paddle, 600);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, paddle.position.y);
-}
-
-void test_HandlePaddleCollision_ReversesBallVelocityX(void) {
-    Ball ball = {
-        .position = { 35.0f, 300.0f },
-        .velocity = { -5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    TEST_ASSERT_EQUAL_FLOAT(5.0f, ball.velocity.x);  // Should be positive now
-}
-
-void test_HandlePaddleCollision_TopSpinEffect(void) {
-    // Ball hits paddle at top edge - should get upward spin
-    Ball ball = {
-        .position = { 35.0f, 250.0f },  // Colliding with top of paddle
-        .velocity = { -5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    float originalX = ball.velocity.x;
-    
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    TEST_ASSERT_EQUAL_FLOAT(-originalX, ball.velocity.x);  // Should reverse
-    TEST_ASSERT_TRUE(ball.velocity.y < 0.0f);  // Should have negative (upward) Y velocity from spin
-}
-
-void test_HandlePaddleCollision_BottomSpinEffect(void) {
-    // Ball hits paddle at bottom edge - should get downward spin
-    Ball ball = {
-        .position = { 35.0f, 345.0f },  // Near bottom of paddle
-        .velocity = { -5.0f, 0.0f },
-        .radius = 8.0f
-    };
-    
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    TEST_ASSERT_EQUAL_FLOAT(5.0f, ball.velocity.x);
-    TEST_ASSERT_TRUE(ball.velocity.y > 0.0f);  // Should have positive (downward) Y velocity
-}
-
-void test_HandlePaddleCollision_CenterNoSpin(void) {
-    // Ball hits paddle at center - minimal spin
-    Ball ball = {
-        .position = { 35.0f, 300.0f },  // Center of paddle
-        .velocity = { -5.0f, 2.0f },
-        .radius = 8.0f
-    };
-    float originalY = ball.velocity.y;
-    
-    HandlePaddleCollision(&ball, (Vector2){20.0f, 250.0f}, 15.0f, 100.0f);
-    TEST_ASSERT_EQUAL_FLOAT(5.0f, ball.velocity.x);
-    TEST_ASSERT_FLOAT_WITHIN(0.5f, originalY, ball.velocity.y);  // Y should not change much
-}
-
-void test_UpdateAIPaddle_MovesUpTowardsBall(void) {
-    Paddle paddle = {
-        .position = { 1165.0f, 300.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 0.0f,
-        .score = 0
-    };
-    
-    // Ball is above paddle center
-    Vector2 ballPos = { 1100.0f, 200.0f };
-    UpdateAIPaddle(&paddle, ballPos, 8.0f, 600);
-    
-    // Paddle should move up (negative velocity was applied and position updated)
-    TEST_ASSERT_TRUE(paddle.velocity < 0.0f);
-}
-
-void test_UpdateAIPaddle_MovesDownTowardsBall(void) {
-    Paddle paddle = {
-        .position = { 1165.0f, 200.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 0.0f,
-        .score = 0
-    };
-    
-    // Ball is below paddle center (by more than 10 pixel threshold)
-    Vector2 ballPos = { 1100.0f, 350.0f };
-    UpdateAIPaddle(&paddle, ballPos, 8.0f, 600);
-    
-    // Paddle should move down (positive velocity)
-    TEST_ASSERT_TRUE(paddle.velocity > 0.0f);
-}
-
-void test_UpdateAIPaddle_StopsNearBall(void) {
-    Paddle paddle = {
-        .position = { 1165.0f, 300.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 0.0f,
-        .score = 0
-    };
-    
-    // Ball within 10 pixel threshold of paddle center (center at 300 + 50 = 350)
-    // Ball at 349 is 1 pixel away, so velocity should be 0
-    Vector2 ballPos = { 1100.0f, 349.0f };
-    UpdateAIPaddle(&paddle, ballPos, 8.0f, 600);
-    
-    // Paddle should have zero velocity (it stops when within threshold)
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, paddle.velocity);
-}
-
-void test_UpdateAIPaddle_ClampsAtTopBoundary(void) {
-    Paddle paddle = {
-        .position = { 1165.0f, 5.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 0.0f,
-        .score = 0
-    };
-    
-    Vector2 ballPos = { 1100.0f, 10.0f };
-    UpdateAIPaddle(&paddle, ballPos, 8.0f, 600);
-    
-    // Should not go below 0 (when moving up)
-    TEST_ASSERT_TRUE(paddle.position.y >= 0.0f);
-}
-
-void test_UpdateAIPaddle_ClampsAtBottomBoundary(void) {
-    Paddle paddle = {
-        .position = { 1165.0f, 550.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 0.0f,
-        .score = 0
-    };
-    
-    Vector2 ballPos = { 1100.0f, 550.0f };
-    UpdateAIPaddle(&paddle, ballPos, 8.0f, 600);
-    
-    // Should not exceed screen height - paddle height (500)
-    TEST_ASSERT_EQUAL_FLOAT(500.0f, paddle.position.y);
-}
-
-void test_UpdateAIPaddle_WithNullPaddle(void) {
-    // Should not crash
-    UpdateAIPaddle(NULL, (Vector2){100.0f, 300.0f}, 8.0f, 600);
-    TEST_ASSERT_TRUE(1);
-}
-
-void test_UpdatePaddlePosition_ZeroHeight(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 250.0f },
-        .width = 15.0f,
-        .height = 0.0f,
-        .velocity = 5.0f,
-        .score = 0
-    };
-    
-    UpdatePaddlePosition(&paddle, 600);
-    TEST_ASSERT_EQUAL_FLOAT(255.0f, paddle.position.y);
-}
-
-void test_UpdatePaddlePosition_OversizedPaddleClampsToTop(void) {
-    // When paddle.height > screenHeight, maxY goes negative and is clamped to 0.
-    // The paddle must always end up at y = 0 regardless of starting position.
-    Paddle paddle = {
-        .position = { 20.0f, 300.0f },
-        .width = 15.0f,
-        .height = 800.0f,  // Larger than screenHeight (600)
-        .velocity = 0.0f,
-        .score = 0
-    };
-
-    UpdatePaddlePosition(&paddle, 600);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, paddle.position.y);
-}
-
-void test_MovePaddle_RapidDirectionChange(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 250.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 0.0f,
-        .score = 0
-    };
-    
-    MovePaddleUp(&paddle);
-    TEST_ASSERT_EQUAL_FLOAT(-6.0f, paddle.velocity);
-    
-    MovePaddleDown(&paddle);
-    TEST_ASSERT_EQUAL_FLOAT(6.0f, paddle.velocity);
-    
-    StopPaddle(&paddle);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, paddle.velocity);
-}
-
-void test_UpdateAIPaddle_ExactlyAtCenter(void) {
-    Paddle paddle = {
-        .position = { 1165.0f, 300.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 0.0f,
-        .score = 0
-    };
-    
-    // Ball exactly at paddle center (300 + 50 = 350)
-    Vector2 ballPos = { 1100.0f, 350.0f };
-    UpdateAIPaddle(&paddle, ballPos, 8.0f, 600);
-    
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, paddle.velocity);
-}
-
-void test_UpdatePaddlePosition_LargeVelocity(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 450.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 100.0f,
-        .score = 0
-    };
-    
-    UpdatePaddlePosition(&paddle, 600);
-    // Should clamp at bottom (600 - 100 = 500)
-    TEST_ASSERT_EQUAL_FLOAT(500.0f, paddle.position.y);
-}
-
-void test_UpdatePaddlePosition_AlreadyAtExactTop(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 0.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = -5.0f,
-        .score = 0
-    };
-    
-    UpdatePaddlePosition(&paddle, 600);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, paddle.position.y);
-}
-
-void test_UpdatePaddlePosition_AlreadyAtExactBottom(void) {
-    Paddle paddle = {
-        .position = { 20.0f, 500.0f },
-        .width = 15.0f,
-        .height = 100.0f,
-        .velocity = 5.0f,
-        .score = 0
-    };
-    
-    UpdatePaddlePosition(&paddle, 600);
-    TEST_ASSERT_EQUAL_FLOAT(500.0f, paddle.position.y);
 }
 
 // Font file tests
@@ -1065,6 +211,821 @@ void test_FontFile_ExistsAndValid(void) {
     fclose(fp);
     
     TEST_ASSERT_TRUE(isValidTTF);
+}
+
+// ==================== TileMap Tests ====================
+
+// Write content to a fresh temp file and return its path (static buffer,
+// valid until the next call). Used to feed LoadTileMap arbitrary/malformed
+// input without touching the real resources/maps directory.
+static const char* WriteTempMapFile(const char *content) {
+    static char path[160];
+    char tempDir[64];
+    snprintf(tempDir, sizeof(tempDir), "/tmp/purpletilemapXXXXXX");
+    if (!mkdtemp(tempDir)) return NULL;
+    snprintf(path, sizeof(path), "%s/test.map", tempDir);
+    FILE *fp = fopen(path, "w");
+    if (!fp) return NULL;
+    fputs(content, fp);
+    fclose(fp);
+    return path;
+}
+
+static const char* TestRoomMapPath(void) {
+    static char path[512];
+    snprintf(path, sizeof(path), "%s/maps/test_room.map", find_resource_directory());
+    return path;
+}
+
+void test_LoadTileMap_NullMapDoesNotCrash(void) {
+    int result = LoadTileMap(NULL, TestRoomMapPath());
+    TEST_ASSERT_EQUAL_INT(0, result);
+}
+
+void test_LoadTileMap_NullPathReturnsEmptyMap(void) {
+    TileMap map;
+    int result = LoadTileMap(&map, NULL);
+    TEST_ASSERT_EQUAL_INT(0, result);
+    TEST_ASSERT_EQUAL_INT(0, map.width);
+    TEST_ASSERT_EQUAL_INT(0, map.height);
+}
+
+void test_LoadTileMap_NonexistentFile(void) {
+    TileMap map;
+    int result = LoadTileMap(&map, "/nonexistent/path/does_not_exist.map");
+    TEST_ASSERT_EQUAL_INT(0, result);
+    TEST_ASSERT_EQUAL_INT(0, map.width);
+    TEST_ASSERT_EQUAL_INT(0, map.height);
+}
+
+void test_LoadTileMap_ValidFixture(void) {
+    TileMap map;
+    int result = LoadTileMap(&map, TestRoomMapPath());
+    TEST_ASSERT_EQUAL_INT(1, result);
+    TEST_ASSERT_EQUAL_INT(10, map.width);
+    TEST_ASSERT_EQUAL_INT(8, map.height);
+    TEST_ASSERT_EQUAL_UINT8(0, map.tiles[0][0]);
+    TEST_ASSERT_EQUAL_UINT8(2, map.tiles[3][4]);
+    TEST_ASSERT_EQUAL_UINT8(0, map.collision[0][0]);
+    TEST_ASSERT_EQUAL_UINT8(1, map.collision[1][1]);
+}
+
+void test_LoadTileMap_RejectsBadHeader(void) {
+    const char *path = WriteTempMapFile("NOTWIDTH 10\nHEIGHT 8\nTILES\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    int result = LoadTileMap(&map, path);
+    TEST_ASSERT_EQUAL_INT(0, result);
+    TEST_ASSERT_EQUAL_INT(0, map.width);
+}
+
+void test_LoadTileMap_RejectsOutOfRangeDimensions(void) {
+    const char *path = WriteTempMapFile("WIDTH 9999\nHEIGHT 8\nTILES\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    int result = LoadTileMap(&map, path);
+    TEST_ASSERT_EQUAL_INT(0, result);
+}
+
+void test_LoadTileMap_RejectsMissingTilesMarker(void) {
+    const char *path = WriteTempMapFile("WIDTH 2\nHEIGHT 1\nNOTATAG\n0,0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    int result = LoadTileMap(&map, path);
+    TEST_ASSERT_EQUAL_INT(0, result);
+}
+
+void test_LoadTileMap_RejectsWrongColumnCount(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 3\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0,0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    int result = LoadTileMap(&map, path);
+    TEST_ASSERT_EQUAL_INT(0, result);
+    TEST_ASSERT_EQUAL_INT(0, map.width);
+}
+
+void test_LoadTileMap_RejectsNonNumericCell(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\nA,0\nCOLLISION\n0,0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    int result = LoadTileMap(&map, path);
+    TEST_ASSERT_EQUAL_INT(0, result);
+}
+
+void test_LoadTileMap_RejectsOutOfRangeCollisionValue(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,2\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    int result = LoadTileMap(&map, path);
+    TEST_ASSERT_EQUAL_INT(0, result);
+    TEST_ASSERT_EQUAL_INT(0, map.width);
+}
+
+void test_LoadTileMap_RejectsTruncatedFile(void) {
+    const char *path = WriteTempMapFile("WIDTH 2\nHEIGHT 2\nTILES\n0,0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    int result = LoadTileMap(&map, path);
+    TEST_ASSERT_EQUAL_INT(0, result);
+}
+
+void test_IsTileSolid_InBoundsWalkable(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    TEST_ASSERT_FALSE(IsTileSolid(&map, 0, 0));
+}
+
+void test_IsTileSolid_InBoundsSolid(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    TEST_ASSERT_TRUE(IsTileSolid(&map, 1, 1));
+}
+
+void test_IsTileSolid_OutOfBoundsIsSolid(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    TEST_ASSERT_TRUE(IsTileSolid(&map, -1, 0));
+    TEST_ASSERT_TRUE(IsTileSolid(&map, 0, -1));
+    TEST_ASSERT_TRUE(IsTileSolid(&map, map.width, 0));
+    TEST_ASSERT_TRUE(IsTileSolid(&map, 0, map.height));
+}
+
+void test_IsTileSolid_NullMapIsSolid(void) {
+    TEST_ASSERT_TRUE(IsTileSolid(NULL, 0, 0));
+}
+
+void test_BoxCollidesTileMap_InsideWalkableRegion(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    // Tile (4,3) is part of the walkable id-2 patch (collision 0).
+    Rectangle box = { 4.0f * 32.0f, 3.0f * 32.0f, 16.0f, 16.0f };
+    TEST_ASSERT_FALSE(BoxCollidesTileMap(&map, box, 32.0f));
+}
+
+void test_BoxCollidesTileMap_OverlapsSolidTile(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    // Tile (1,1) is solid.
+    Rectangle box = { 1.0f * 32.0f, 1.0f * 32.0f, 16.0f, 16.0f };
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, box, 32.0f));
+}
+
+void test_BoxCollidesTileMap_NonFiniteRectangleIsSolid(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle nanBox = { NAN, 0.0f, 32.0f, 32.0f };
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, nanBox, 32.0f));
+    Rectangle infBox = { 0.0f, INFINITY, 32.0f, 32.0f };
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, infBox, 32.0f));
+}
+
+void test_LoadTileMap_ParsesValidWarps(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 5\nHEIGHT 5\nTILES\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
+        "COLLISION\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
+        "WARPS\n2\n1,1,maps/room2.map,3,3\n4,0,maps/room1.map,0,0\nNPCS\n0\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(2, map.warpCount);
+    TEST_ASSERT_EQUAL_INT(1, map.warps[0].triggerX);
+    TEST_ASSERT_EQUAL_INT(1, map.warps[0].triggerY);
+    TEST_ASSERT_EQUAL_STRING("maps/room2.map", map.warps[0].destMap);
+    TEST_ASSERT_EQUAL_INT(3, map.warps[0].destTileX);
+    TEST_ASSERT_EQUAL_INT(3, map.warps[0].destTileY);
+    TEST_ASSERT_EQUAL_INT(4, map.warps[1].triggerX);
+    TEST_ASSERT_EQUAL_INT(0, map.warps[1].triggerY);
+}
+
+void test_LoadTileMap_RejectsMissingWarpsMarker(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nNOTWARPS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(0, map.width);
+}
+
+void test_LoadTileMap_RejectsNegativeWarpCount(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n-1\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsWarpCountOverMax(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n17\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsMalformedWarpLine(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n1\n1,0,maps/x.map\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsWarpTriggerOutOfBounds(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n1\n5,0,maps/x.map,0,0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsEmptyDestMap(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n1\n1,0,,0,0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_FindWarpAt_FindsExactMatch(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 5\nHEIGHT 5\nTILES\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
+        "COLLISION\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
+        "WARPS\n1\n2,3,maps/room2.map,1,1\nNPCS\n0\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
+
+    const Warp *warp = FindWarpAt(&map, 2, 3);
+    TEST_ASSERT_NOT_NULL(warp);
+    TEST_ASSERT_EQUAL_STRING("maps/room2.map", warp->destMap);
+    TEST_ASSERT_EQUAL_INT(1, warp->destTileX);
+    TEST_ASSERT_EQUAL_INT(1, warp->destTileY);
+}
+
+void test_FindWarpAt_ReturnsNullForNoMatch(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));  // 0 warps
+    TEST_ASSERT_NULL(FindWarpAt(&map, 0, 0));
+}
+
+void test_FindWarpAt_NullMapReturnsNull(void) {
+    TEST_ASSERT_NULL(FindWarpAt(NULL, 0, 0));
+}
+
+void test_LoadTileMap_ParsesValidNpcs(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 5\nHEIGHT 5\nTILES\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
+        "COLLISION\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
+        "WARPS\n0\nNPCS\n2\n2,2,dialogue/npc1.txt\n4,4,dialogue/npc2.txt\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(2, map.npcCount);
+    TEST_ASSERT_EQUAL_INT(2, map.npcs[0].tileX);
+    TEST_ASSERT_EQUAL_INT(2, map.npcs[0].tileY);
+    TEST_ASSERT_EQUAL_STRING("dialogue/npc1.txt", map.npcs[0].dialogueFile);
+    TEST_ASSERT_EQUAL_INT(4, map.npcs[1].tileX);
+    TEST_ASSERT_EQUAL_INT(4, map.npcs[1].tileY);
+}
+
+void test_LoadTileMap_RejectsMissingNpcsMarker(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n0\nNOTNPCS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(0, map.width);
+}
+
+void test_LoadTileMap_RejectsNegativeNpcCount(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n0\nNPCS\n-1\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsNpcCountOverMax(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n0\nNPCS\n9\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsMalformedNpcLine(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n0\nNPCS\n1\n1,0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsNpcTileOutOfBounds(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n0\nNPCS\n1\n5,0,dialogue/x.txt\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_FindNpcAt_FindsExactMatch(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 5\nHEIGHT 5\nTILES\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
+        "COLLISION\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
+        "WARPS\n0\nNPCS\n1\n3,1,dialogue/npc1.txt\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
+
+    const Npc *npc = FindNpcAt(&map, 3, 1);
+    TEST_ASSERT_NOT_NULL(npc);
+    TEST_ASSERT_EQUAL_STRING("dialogue/npc1.txt", npc->dialogueFile);
+}
+
+void test_FindNpcAt_ReturnsNullForNoMatch(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));  // 0 NPCs
+    TEST_ASSERT_NULL(FindNpcAt(&map, 0, 0));
+}
+
+void test_FindNpcAt_NullMapReturnsNull(void) {
+    TEST_ASSERT_NULL(FindNpcAt(NULL, 0, 0));
+}
+
+void test_LoadTileMap_ParsesValidItems(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 5\nHEIGHT 5\nTILES\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
+        "COLLISION\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
+        "WARPS\n0\nNPCS\n0\nITEMS\n2\n1,1,5,Rusty Key\n3,4,7,Old Coin\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(2, map.itemCount);
+    TEST_ASSERT_EQUAL_INT(1, map.items[0].tileX);
+    TEST_ASSERT_EQUAL_INT(1, map.items[0].tileY);
+    TEST_ASSERT_EQUAL_INT(5, map.items[0].itemId);
+    TEST_ASSERT_EQUAL_STRING("Rusty Key", map.items[0].name);
+    TEST_ASSERT_EQUAL_INT(7, map.items[1].itemId);
+    TEST_ASSERT_EQUAL_STRING("Old Coin", map.items[1].name);
+}
+
+void test_LoadTileMap_RejectsMissingItemsMarker(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n0\nNPCS\n0\nNOTITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(0, map.width);
+}
+
+void test_LoadTileMap_RejectsNegativeItemCount(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n0\nNPCS\n0\nITEMS\n-1\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsItemCountOverMax(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n0\nNPCS\n0\nITEMS\n9\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsMalformedItemLine(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n0\nNPCS\n0\nITEMS\n1\n1,0,5\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsItemTileOutOfBounds(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n0\nNPCS\n0\nITEMS\n1\n5,0,5,Key\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_FindItemAt_FindsExactMatch(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 5\nHEIGHT 5\nTILES\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
+        "COLLISION\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
+        "WARPS\n0\nNPCS\n0\nITEMS\n1\n2,1,9,Gem\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
+
+    const Item *item = FindItemAt(&map, 2, 1);
+    TEST_ASSERT_NOT_NULL(item);
+    TEST_ASSERT_EQUAL_INT(9, item->itemId);
+    TEST_ASSERT_EQUAL_STRING("Gem", item->name);
+}
+
+void test_FindItemAt_ReturnsNullForNoMatch(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));  // 0 items
+    TEST_ASSERT_NULL(FindItemAt(&map, 0, 0));
+}
+
+void test_FindItemAt_NullMapReturnsNull(void) {
+    TEST_ASSERT_NULL(FindItemAt(NULL, 0, 0));
+}
+
+// ==================== Dialogue Tests ====================
+
+static const char* WriteTempDialogueFile(const char *content) {
+    static char path[160];
+    char tempDir[64];
+    snprintf(tempDir, sizeof(tempDir), "/tmp/purpledialogueXXXXXX");
+    if (!mkdtemp(tempDir)) return NULL;
+    snprintf(path, sizeof(path), "%s/test.txt", tempDir);
+    FILE *fp = fopen(path, "w");
+    if (!fp) return NULL;
+    fputs(content, fp);
+    fclose(fp);
+    return path;
+}
+
+void test_LoadDialogue_NullDialogueDoesNotCrash(void) {
+    int result = LoadDialogue(NULL, "resources/dialogue/npc1.txt");
+    TEST_ASSERT_EQUAL_INT(0, result);
+}
+
+void test_LoadDialogue_NullPathReturnsEmpty(void) {
+    Dialogue dialogue;
+    int result = LoadDialogue(&dialogue, NULL);
+    TEST_ASSERT_EQUAL_INT(0, result);
+    TEST_ASSERT_EQUAL_INT(0, dialogue.lineCount);
+}
+
+void test_LoadDialogue_NonexistentFile(void) {
+    Dialogue dialogue;
+    int result = LoadDialogue(&dialogue, "/nonexistent/path/does_not_exist.txt");
+    TEST_ASSERT_EQUAL_INT(0, result);
+    TEST_ASSERT_EQUAL_INT(0, dialogue.lineCount);
+}
+
+void test_LoadDialogue_ParsesValidScript(void) {
+    const char *path = WriteTempDialogueFile("LINES\n2\nHello there!\nGoodbye now.\n");
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(1, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(2, dialogue.lineCount);
+    TEST_ASSERT_EQUAL_STRING("Hello there!", dialogue.lines[0]);
+    TEST_ASSERT_EQUAL_STRING("Goodbye now.", dialogue.lines[1]);
+}
+
+void test_LoadDialogue_RejectsMissingLinesMarker(void) {
+    const char *path = WriteTempDialogueFile("NOTLINES\n1\nHi\n");
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, dialogue.lineCount);
+}
+
+void test_LoadDialogue_RejectsNegativeCount(void) {
+    const char *path = WriteTempDialogueFile("LINES\n-1\n");
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+}
+
+void test_LoadDialogue_RejectsCountOverMax(void) {
+    const char *path = WriteTempDialogueFile("LINES\n17\n");
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+}
+
+void test_LoadDialogue_RejectsTruncatedFile(void) {
+    const char *path = WriteTempDialogueFile("LINES\n3\nOnly one line\n");
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+}
+
+void test_LoadDialogue_RejectsOversizedLine(void) {
+    char content[400] = "LINES\n1\n";
+    size_t prefixLen = strlen(content);
+    memset(content + prefixLen, 'A', sizeof(content) - prefixLen - 2);
+    content[sizeof(content) - 2] = '\n';
+    content[sizeof(content) - 1] = '\0';
+    const char *path = WriteTempDialogueFile(content);
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+}
+
+void test_LoadDialogue_ZeroLinesIsValid(void) {
+    const char *path = WriteTempDialogueFile("LINES\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(1, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, dialogue.lineCount);
+}
+
+// ==================== SaveGame Tests ====================
+
+void test_LoadSaveGame_NullDoesNotCrash(void) {
+    LoadSaveGame(NULL);
+    TEST_ASSERT_TRUE(1);  // Should not crash
+}
+
+void test_SaveSaveGame_NullDoesNotCrash(void) {
+    SaveSaveGame(NULL);
+    TEST_ASSERT_TRUE(1);  // Should not crash
+}
+
+void test_SaveGameHasItem_NullSaveReturnsFalse(void) {
+    TEST_ASSERT_FALSE(SaveGameHasItem(NULL, 1));
+}
+
+void test_AddSaveGameItem_NullSaveDoesNotCrash(void) {
+    AddSaveGameItem(NULL, 1, "Key");
+    TEST_ASSERT_TRUE(1);  // Should not crash
+}
+
+void test_AddSaveGameItem_NullNameDoesNotCrash(void) {
+    SaveGame save = {0};
+    AddSaveGameItem(&save, 1, NULL);
+    TEST_ASSERT_EQUAL_INT(0, save.itemCount);
+}
+
+void test_LoadSaveGame_NoFileReturnsEmpty(void) {
+    char tempHome[64];
+    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
+    if (!mkdtemp(tempHome)) {
+        TEST_IGNORE_MESSAGE("Failed to create temp directory");
+    }
+    const char *oldHome = getenv("HOME");
+    setenv("HOME", tempHome, 1);
+
+    SaveGame save;
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_STRING("", save.mapPath);
+    TEST_ASSERT_EQUAL_INT(0, save.itemCount);
+
+    if (oldHome) setenv("HOME", oldHome, 1);
+}
+
+void test_SaveAndLoadSaveGame_RoundTrips(void) {
+    char tempHome[64];
+    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
+    if (!mkdtemp(tempHome)) {
+        TEST_IGNORE_MESSAGE("Failed to create temp directory");
+    }
+    const char *oldHome = getenv("HOME");
+    setenv("HOME", tempHome, 1);
+
+    SaveGame save = {0};
+    snprintf(save.mapPath, sizeof(save.mapPath), "maps/room1.map");
+    save.spawnTileX = 30;
+    save.spawnTileY = 20;
+    AddSaveGameItem(&save, 1, "Rusty Key");
+    AddSaveGameItem(&save, 7, "Old Coin");
+    SaveSaveGame(&save);
+
+    SaveGame loaded;
+    LoadSaveGame(&loaded);
+    TEST_ASSERT_EQUAL_STRING("maps/room1.map", loaded.mapPath);
+    TEST_ASSERT_EQUAL_INT(30, loaded.spawnTileX);
+    TEST_ASSERT_EQUAL_INT(20, loaded.spawnTileY);
+    TEST_ASSERT_EQUAL_INT(2, loaded.itemCount);
+    TEST_ASSERT_TRUE(SaveGameHasItem(&loaded, 1));
+    TEST_ASSERT_TRUE(SaveGameHasItem(&loaded, 7));
+    TEST_ASSERT_FALSE(SaveGameHasItem(&loaded, 99));
+
+    if (oldHome) setenv("HOME", oldHome, 1);
+}
+
+void test_AddSaveGameItem_IgnoresDuplicate(void) {
+    SaveGame save = {0};
+    AddSaveGameItem(&save, 1, "Rusty Key");
+    AddSaveGameItem(&save, 1, "Rusty Key Again");
+    TEST_ASSERT_EQUAL_INT(1, save.itemCount);
+    TEST_ASSERT_EQUAL_STRING("Rusty Key", save.items[0].name);
+}
+
+void test_AddSaveGameItem_IgnoresWhenFull(void) {
+    SaveGame save = {0};
+    char name[16];
+    for (int i = 0; i < SAVEGAME_MAX_ITEMS; ++i) {
+        snprintf(name, sizeof(name), "Item%d", i);
+        AddSaveGameItem(&save, i, name);
+    }
+    TEST_ASSERT_EQUAL_INT(SAVEGAME_MAX_ITEMS, save.itemCount);
+
+    AddSaveGameItem(&save, 9999, "Overflow");
+    TEST_ASSERT_EQUAL_INT(SAVEGAME_MAX_ITEMS, save.itemCount);
+    TEST_ASSERT_FALSE(SaveGameHasItem(&save, 9999));
+}
+
+void test_LoadSaveGame_SkipsMalformedItemLine(void) {
+    char tempHome[64];
+    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
+    if (!mkdtemp(tempHome)) {
+        TEST_IGNORE_MESSAGE("Failed to create temp directory");
+    }
+    const char *oldHome = getenv("HOME");
+    setenv("HOME", tempHome, 1);
+
+    char purpleDir[128];
+    snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
+    mkdir(purpleDir, 0700);
+    char savePath[160];
+    snprintf(savePath, sizeof(savePath), "%s/save.txt", purpleDir);
+    FILE *fp = fopen(savePath, "w");
+    TEST_ASSERT_NOT_NULL(fp);
+    fprintf(fp, "maps/room1.map;30;20\n");
+    fprintf(fp, "not a valid item line\n");
+    fprintf(fp, "7;Old Coin\n");
+    fclose(fp);
+
+    SaveGame save;
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_STRING("maps/room1.map", save.mapPath);
+    TEST_ASSERT_EQUAL_INT(1, save.itemCount);
+    TEST_ASSERT_TRUE(SaveGameHasItem(&save, 7));
+
+    if (oldHome) setenv("HOME", oldHome, 1);
+}
+
+void test_LoadSaveGame_MalformedFirstLineMeansNoSave(void) {
+    char tempHome[64];
+    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
+    if (!mkdtemp(tempHome)) {
+        TEST_IGNORE_MESSAGE("Failed to create temp directory");
+    }
+    const char *oldHome = getenv("HOME");
+    setenv("HOME", tempHome, 1);
+
+    char purpleDir[128];
+    snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
+    mkdir(purpleDir, 0700);
+    char savePath[160];
+    snprintf(savePath, sizeof(savePath), "%s/save.txt", purpleDir);
+    FILE *fp = fopen(savePath, "w");
+    TEST_ASSERT_NOT_NULL(fp);
+    fprintf(fp, "this is not a valid header line\n");
+    fprintf(fp, "7;Old Coin\n");
+    fclose(fp);
+
+    SaveGame save;
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_STRING("", save.mapPath);
+    TEST_ASSERT_EQUAL_INT(0, save.itemCount);
+
+    if (oldHome) setenv("HOME", oldHome, 1);
+}
+
+// ==================== Actor Tests ====================
+
+void test_MoveActor_NullActorDoesNotCrash(void) {
+    MoveActor(NULL, 1.0f, 0.0f, NULL, 32.0f);
+    TEST_ASSERT_TRUE(1);  // Should not crash
+}
+
+void test_MoveActor_MovesIntoWalkableDestination(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+
+    // Tile (0,0) is walkable; stay within it so the move isn't blocked.
+    Actor actor = { .position = { 2.0f, 2.0f }, .width = 8.0f, .height = 8.0f,
+                    .facing = DIR_DOWN };
+    MoveActor(&actor, 5.0f, 0.0f, &map, 32.0f);
+    TEST_ASSERT_EQUAL_FLOAT(7.0f, actor.position.x);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, actor.position.y);
+}
+
+void test_MoveActor_BlockedBySolidTileDestinationUnchanged(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+
+    // Tile (0,1) is walkable, tile (1,1) is solid; moving a full tile width
+    // to the right pushes the box entirely into the solid tile.
+    Actor actor = { .position = { 2.0f, 34.0f }, .width = 8.0f, .height = 8.0f,
+                    .facing = DIR_DOWN };
+    MoveActor(&actor, 32.0f, 0.0f, &map, 32.0f);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, actor.position.x);
+}
+
+void test_MoveActor_NonFiniteDeltaIsNoOpOnThatAxis(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+
+    Actor actor = { .position = { 2.0f, 2.0f }, .width = 8.0f, .height = 8.0f,
+                    .facing = DIR_DOWN };
+    MoveActor(&actor, NAN, 5.0f, &map, 32.0f);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, actor.position.x);   // NaN dx: unchanged
+    TEST_ASSERT_EQUAL_FLOAT(7.0f, actor.position.y);   // finite dy: applied
+
+    MoveActor(&actor, 5.0f, INFINITY, &map, 32.0f);
+    TEST_ASSERT_EQUAL_FLOAT(7.0f, actor.position.x);   // finite dx: applied (2 + 5)
+    TEST_ASSERT_EQUAL_FLOAT(7.0f, actor.position.y);   // Inf dy: unchanged
+}
+
+void test_MoveActor_ResolvesAxesIndependently(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+
+    // X move (into solid tile (1,1)) is blocked; Y move (within walkable
+    // tile (0,1)) is allowed, in the same call.
+    Actor actor = { .position = { 2.0f, 34.0f }, .width = 8.0f, .height = 8.0f,
+                    .facing = DIR_DOWN };
+    MoveActor(&actor, 32.0f, 5.0f, &map, 32.0f);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, actor.position.x);
+    TEST_ASSERT_EQUAL_FLOAT(39.0f, actor.position.y);
+}
+
+void test_MoveActor_NullMapIsSolidBlocksMovement(void) {
+    Actor actor = { .position = { 2.0f, 2.0f }, .width = 8.0f, .height = 8.0f,
+                    .facing = DIR_DOWN };
+    MoveActor(&actor, 5.0f, 5.0f, NULL, 32.0f);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, actor.position.x);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, actor.position.y);
+}
+
+void test_MoveActor_PreExistingNonFinitePositionSelfHeals(void) {
+    // Regression test: fuzz_actor_move found that a NaN/Inf position present
+    // before the call (not caused by dx/dy) used to persist forever when the
+    // delta on that axis was zero. MoveActor must self-heal it to 0.0f, the
+    // same way ball.c/paddle.c reset a non-finite position.
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+
+    Actor actor = { .position = { NAN, INFINITY }, .width = 8.0f, .height = 8.0f,
+                     .facing = DIR_DOWN };
+    MoveActor(&actor, 0.0f, 0.0f, &map, 32.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, actor.position.x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, actor.position.y);
+}
+
+void test_UpdateActorAnimation_NullActorDoesNotCrash(void) {
+    UpdateActorAnimation(NULL, 1, 0.016f);
+    TEST_ASSERT_TRUE(1);  // Should not crash
+}
+
+void test_UpdateActorAnimation_IdleResetsToFrameZero(void) {
+    Actor actor = { .animFrame = 2, .animTimer = 0.05f };
+    UpdateActorAnimation(&actor, 0, 0.016f);
+    TEST_ASSERT_EQUAL_INT(0, actor.animFrame);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, actor.animTimer);
+}
+
+void test_UpdateActorAnimation_StartsMovingShowsFrameOneImmediately(void) {
+    Actor actor = { .animFrame = 0, .animTimer = 0.0f };
+    UpdateActorAnimation(&actor, 1, 0.016f);
+    TEST_ASSERT_EQUAL_INT(1, actor.animFrame);
+}
+
+void test_UpdateActorAnimation_TogglesBetweenFramesOverTime(void) {
+    Actor actor = { .animFrame = 0, .animTimer = 0.0f };
+    UpdateActorAnimation(&actor, 1, 0.016f);   // -> frame 1 immediately
+    TEST_ASSERT_EQUAL_INT(1, actor.animFrame);
+
+    // Accumulate past ANIM_FRAME_DURATION (0.15s) to trigger a toggle.
+    for (int i = 0; i < 10; ++i) {
+        UpdateActorAnimation(&actor, 1, 0.02f);
+    }
+    TEST_ASSERT_EQUAL_INT(2, actor.animFrame);
+
+    for (int i = 0; i < 10; ++i) {
+        UpdateActorAnimation(&actor, 1, 0.02f);
+    }
+    TEST_ASSERT_EQUAL_INT(1, actor.animFrame);
+}
+
+void test_UpdateActorAnimation_NonFiniteDeltaTimeTreatedAsZero(void) {
+    Actor actor = { .animFrame = 1, .animTimer = 0.1f };
+    UpdateActorAnimation(&actor, 1, NAN);
+    TEST_ASSERT_EQUAL_INT(1, actor.animFrame);
+    TEST_ASSERT_EQUAL_FLOAT(0.1f, actor.animTimer);  // unchanged
+}
+
+void test_UpdateActorAnimation_NegativeDeltaTimeTreatedAsZero(void) {
+    Actor actor = { .animFrame = 1, .animTimer = 0.1f };
+    UpdateActorAnimation(&actor, 1, -5.0f);
+    TEST_ASSERT_EQUAL_INT(1, actor.animFrame);
+    TEST_ASSERT_EQUAL_FLOAT(0.1f, actor.animTimer);  // unchanged
+}
+
+void test_UpdateActorAnimation_HugeDeltaTimeOverflowSelfHeals(void) {
+    // Regression test: fuzz_actor_animation found that two large-but-finite
+    // floats (an already-substantial timer plus a huge deltaTime spike) can
+    // sum to Infinity. UpdateActorAnimation must reset to 0.0f rather than
+    // let a non-finite timer bypass the threshold comparison forever.
+    Actor actor = { .animFrame = 1, .animTimer = FLT_MAX };
+    UpdateActorAnimation(&actor, 1, FLT_MAX);
+    TEST_ASSERT_TRUE(isfinite(actor.animTimer));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, actor.animTimer);
 }
 
 // ==================== Leaderboard Tests ====================
@@ -1679,83 +1640,34 @@ int main(void) {
     UNITY_BEGIN();
 
     // Critical null pointer tests first (fail fast)
-    RUN_TEST(test_IsCollidingVertical_WithNullPointer);
-    RUN_TEST(test_HandlePaddleCollision_WithNullBall);
-    RUN_TEST(test_UpdateBallPosition_WithNullPointer);
-    RUN_TEST(test_MovePaddleUp_WithNullPointer);
-    RUN_TEST(test_MovePaddleDown_WithNullPointer);
-    RUN_TEST(test_StopPaddle_WithNullPointer);
-    RUN_TEST(test_UpdatePaddlePosition_WithNullPointer);
-    RUN_TEST(test_UpdatePaddlePosition_NaNPositionResetsToTop);
-    RUN_TEST(test_UpdateAIPaddle_WithNullPaddle);
+    RUN_TEST(test_MoveActor_NullActorDoesNotCrash);
     RUN_TEST(test_AddLeaderboardEntry_WithNullLeaderboard);
     RUN_TEST(test_LoadLeaderboard_WithNullPointer);
     RUN_TEST(test_SaveLeaderboard_WithNullPointer);
-    
-    // Ball collision tests
-    RUN_TEST(test_IsCollidingVertical_TopWallEdge);
-    RUN_TEST(test_IsCollidingVertical_BottomWallEdge);
-    RUN_TEST(test_IsCollidingVertical_ExactlyAtTopEdge);
-    RUN_TEST(test_IsCollidingVertical_ExactlyAtBottomEdge);
-    RUN_TEST(test_IsCollidingVertical_JustInside);
-    RUN_TEST(test_IsCollidingVertical_NegativePosition);
-    RUN_TEST(test_IsCollidingVertical_BeyondBottom);
-    
-    // Paddle collision tests
-    RUN_TEST(test_HandlePaddleCollision_NoCollision);
-    RUN_TEST(test_HandlePaddleCollision_ReversesBallVelocityX);
-    RUN_TEST(test_HandlePaddleCollision_PushesOutRightEdge);
-    RUN_TEST(test_HandlePaddleCollision_PushesOutLeftEdge);
-    RUN_TEST(test_HandlePaddleCollision_TopSpinEffect);
-    RUN_TEST(test_HandlePaddleCollision_BottomSpinEffect);
-    RUN_TEST(test_HandlePaddleCollision_CenterNoSpin);
-    RUN_TEST(test_HandlePaddleCollision_MultipleRapidCollisions);
-    RUN_TEST(test_HandlePaddleCollision_EdgeOfPaddle);
-    RUN_TEST(test_HandlePaddleCollision_SpinAccumulatesOnExistingY);
-    RUN_TEST(test_HandlePaddleCollision_TinyPaddleNoSpinDivisionByZero);
-    RUN_TEST(test_HandlePaddleCollision_SpinClampedAtMaxSpeedY);
-    RUN_TEST(test_HandlePaddleCollision_SpinClampedAtMinSpeedY);
-    RUN_TEST(test_HandlePaddleCollision_UsesStructDimensionsForGeometry);
-    RUN_TEST(test_HandlePaddleCollision_NaNSpinVelocityResetsToZero);
+    RUN_TEST(test_FindWarpAt_NullMapReturnsNull);
+    RUN_TEST(test_FindNpcAt_NullMapReturnsNull);
+    RUN_TEST(test_FindItemAt_NullMapReturnsNull);
+    RUN_TEST(test_LoadDialogue_NullDialogueDoesNotCrash);
+    RUN_TEST(test_LoadSaveGame_NullDoesNotCrash);
+    RUN_TEST(test_SaveSaveGame_NullDoesNotCrash);
+    RUN_TEST(test_SaveGameHasItem_NullSaveReturnsFalse);
+    RUN_TEST(test_AddSaveGameItem_NullSaveDoesNotCrash);
 
-    // Ball position tests
-    RUN_TEST(test_UpdateBallPosition_MovesCorrectly);
-    RUN_TEST(test_UpdateBallPosition_MovesBackwards);
-    RUN_TEST(test_UpdateBallPosition_WithZeroVelocity);
-    RUN_TEST(test_UpdateBallPosition_NaNVelocityResetsToZero);
-    RUN_TEST(test_UpdateBallPosition_InfPositionResetsToZero);
-    RUN_TEST(test_UpdateBallPosition_LargeVelocity);
-    RUN_TEST(test_UpdateBallPosition_NegativePosition);
-    RUN_TEST(test_IsCollidingVertical_ZeroScreenHeight);
-    RUN_TEST(test_HandlePaddleCollision_ZeroWidthPaddle);
-    RUN_TEST(test_HandlePaddleCollision_ZeroHeightPaddle);
-    RUN_TEST(test_HandlePaddleCollision_PushbackPreventsSticking);
-    
-    // Paddle movement tests
-    RUN_TEST(test_MovePaddleUp_SetsNegativeVelocity);
-    RUN_TEST(test_MovePaddleDown_SetsPositiveVelocity);
-    RUN_TEST(test_StopPaddle_SetsZeroVelocity);
-    RUN_TEST(test_UpdatePaddlePosition_MovesWithVelocity);
-    RUN_TEST(test_UpdatePaddlePosition_ClampsAtTop);
-    RUN_TEST(test_UpdatePaddlePosition_ClampsAtBottom);
-    RUN_TEST(test_UpdatePaddlePosition_MultipleFrames);
-    RUN_TEST(test_UpdatePaddlePosition_StoppingAtBoundary);
-    RUN_TEST(test_UpdatePaddlePosition_NegativeVelocityAtTop);
-    RUN_TEST(test_UpdatePaddlePosition_ZeroHeight);
-    RUN_TEST(test_UpdatePaddlePosition_OversizedPaddleClampsToTop);
-    RUN_TEST(test_UpdatePaddlePosition_LargeVelocity);
-    RUN_TEST(test_MovePaddle_RapidDirectionChange);
-    RUN_TEST(test_UpdatePaddlePosition_AlreadyAtExactTop);
-    RUN_TEST(test_UpdatePaddlePosition_AlreadyAtExactBottom);
-    
-    // AI paddle tests
-    RUN_TEST(test_UpdateAIPaddle_MovesUpTowardsBall);
-    RUN_TEST(test_UpdateAIPaddle_MovesDownTowardsBall);
-    RUN_TEST(test_UpdateAIPaddle_StopsNearBall);
-    RUN_TEST(test_UpdateAIPaddle_ClampsAtTopBoundary);
-    RUN_TEST(test_UpdateAIPaddle_ClampsAtBottomBoundary);
-    RUN_TEST(test_UpdateAIPaddle_ExactlyAtCenter);
-    
+    // Actor tests
+    RUN_TEST(test_MoveActor_MovesIntoWalkableDestination);
+    RUN_TEST(test_MoveActor_BlockedBySolidTileDestinationUnchanged);
+    RUN_TEST(test_MoveActor_NonFiniteDeltaIsNoOpOnThatAxis);
+    RUN_TEST(test_MoveActor_ResolvesAxesIndependently);
+    RUN_TEST(test_MoveActor_NullMapIsSolidBlocksMovement);
+    RUN_TEST(test_MoveActor_PreExistingNonFinitePositionSelfHeals);
+    RUN_TEST(test_UpdateActorAnimation_NullActorDoesNotCrash);
+    RUN_TEST(test_UpdateActorAnimation_IdleResetsToFrameZero);
+    RUN_TEST(test_UpdateActorAnimation_StartsMovingShowsFrameOneImmediately);
+    RUN_TEST(test_UpdateActorAnimation_TogglesBetweenFramesOverTime);
+    RUN_TEST(test_UpdateActorAnimation_NonFiniteDeltaTimeTreatedAsZero);
+    RUN_TEST(test_UpdateActorAnimation_NegativeDeltaTimeTreatedAsZero);
+    RUN_TEST(test_UpdateActorAnimation_HugeDeltaTimeOverflowSelfHeals);
+
     // Resource function tests
     RUN_TEST(test_FindResourceDirectory_IsValid);
     RUN_TEST(test_FindResourceFile_ReturnsNonNull);
@@ -1767,6 +1679,72 @@ int main(void) {
     // Font file tests
     RUN_TEST(test_RaylibVersion_AtLeastSix);
     RUN_TEST(test_FontFile_ExistsAndValid);
+
+    // TileMap tests
+    RUN_TEST(test_LoadTileMap_NullMapDoesNotCrash);
+    RUN_TEST(test_LoadTileMap_NullPathReturnsEmptyMap);
+    RUN_TEST(test_LoadTileMap_NonexistentFile);
+    RUN_TEST(test_LoadTileMap_ValidFixture);
+    RUN_TEST(test_LoadTileMap_RejectsBadHeader);
+    RUN_TEST(test_LoadTileMap_RejectsOutOfRangeDimensions);
+    RUN_TEST(test_LoadTileMap_RejectsMissingTilesMarker);
+    RUN_TEST(test_LoadTileMap_RejectsWrongColumnCount);
+    RUN_TEST(test_LoadTileMap_RejectsNonNumericCell);
+    RUN_TEST(test_LoadTileMap_RejectsOutOfRangeCollisionValue);
+    RUN_TEST(test_LoadTileMap_RejectsTruncatedFile);
+    RUN_TEST(test_IsTileSolid_InBoundsWalkable);
+    RUN_TEST(test_IsTileSolid_InBoundsSolid);
+    RUN_TEST(test_IsTileSolid_OutOfBoundsIsSolid);
+    RUN_TEST(test_IsTileSolid_NullMapIsSolid);
+    RUN_TEST(test_BoxCollidesTileMap_InsideWalkableRegion);
+    RUN_TEST(test_BoxCollidesTileMap_OverlapsSolidTile);
+    RUN_TEST(test_BoxCollidesTileMap_NonFiniteRectangleIsSolid);
+    RUN_TEST(test_LoadTileMap_ParsesValidWarps);
+    RUN_TEST(test_LoadTileMap_RejectsMissingWarpsMarker);
+    RUN_TEST(test_LoadTileMap_RejectsNegativeWarpCount);
+    RUN_TEST(test_LoadTileMap_RejectsWarpCountOverMax);
+    RUN_TEST(test_LoadTileMap_RejectsMalformedWarpLine);
+    RUN_TEST(test_LoadTileMap_RejectsWarpTriggerOutOfBounds);
+    RUN_TEST(test_LoadTileMap_RejectsEmptyDestMap);
+    RUN_TEST(test_FindWarpAt_FindsExactMatch);
+    RUN_TEST(test_FindWarpAt_ReturnsNullForNoMatch);
+    RUN_TEST(test_LoadTileMap_ParsesValidNpcs);
+    RUN_TEST(test_LoadTileMap_RejectsMissingNpcsMarker);
+    RUN_TEST(test_LoadTileMap_RejectsNegativeNpcCount);
+    RUN_TEST(test_LoadTileMap_RejectsNpcCountOverMax);
+    RUN_TEST(test_LoadTileMap_RejectsMalformedNpcLine);
+    RUN_TEST(test_LoadTileMap_RejectsNpcTileOutOfBounds);
+    RUN_TEST(test_FindNpcAt_FindsExactMatch);
+    RUN_TEST(test_FindNpcAt_ReturnsNullForNoMatch);
+    RUN_TEST(test_LoadTileMap_ParsesValidItems);
+    RUN_TEST(test_LoadTileMap_RejectsMissingItemsMarker);
+    RUN_TEST(test_LoadTileMap_RejectsNegativeItemCount);
+    RUN_TEST(test_LoadTileMap_RejectsItemCountOverMax);
+    RUN_TEST(test_LoadTileMap_RejectsMalformedItemLine);
+    RUN_TEST(test_LoadTileMap_RejectsItemTileOutOfBounds);
+    RUN_TEST(test_FindItemAt_FindsExactMatch);
+    RUN_TEST(test_FindItemAt_ReturnsNullForNoMatch);
+
+    // Dialogue tests
+    RUN_TEST(test_LoadDialogue_NullDialogueDoesNotCrash);
+    RUN_TEST(test_LoadDialogue_NullPathReturnsEmpty);
+    RUN_TEST(test_LoadDialogue_NonexistentFile);
+    RUN_TEST(test_LoadDialogue_ParsesValidScript);
+    RUN_TEST(test_LoadDialogue_RejectsMissingLinesMarker);
+    RUN_TEST(test_LoadDialogue_RejectsNegativeCount);
+    RUN_TEST(test_LoadDialogue_RejectsCountOverMax);
+    RUN_TEST(test_LoadDialogue_RejectsTruncatedFile);
+    RUN_TEST(test_LoadDialogue_RejectsOversizedLine);
+    RUN_TEST(test_LoadDialogue_ZeroLinesIsValid);
+
+    // SaveGame tests
+    RUN_TEST(test_LoadSaveGame_NoFileReturnsEmpty);
+    RUN_TEST(test_SaveAndLoadSaveGame_RoundTrips);
+    RUN_TEST(test_AddSaveGameItem_IgnoresDuplicate);
+    RUN_TEST(test_AddSaveGameItem_IgnoresWhenFull);
+    RUN_TEST(test_AddSaveGameItem_NullNameDoesNotCrash);
+    RUN_TEST(test_LoadSaveGame_SkipsMalformedItemLine);
+    RUN_TEST(test_LoadSaveGame_MalformedFirstLineMeansNoSave);
 
     // Leaderboard tests
     RUN_TEST(test_AddLeaderboardEntry_WithNullInitials);

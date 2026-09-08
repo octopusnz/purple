@@ -8,384 +8,415 @@
 ========================================================================= */
 
 #include <raylib/raylib.h>
-#include <math.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <time.h>
-#include "ball.h"
-#include "paddle.h"
+#include "actor.h"
+#include "dialogue.h"
+#include "savegame.h"
+#include "tilemap.h"
 #include "resource.h"
-#include "leaderboard.h"
 
 #define SCREEN_WIDTH 1200
 #define SCREEN_HEIGHT 600
-#define PADDLE_WIDTH 15.0f
-#define PADDLE_HEIGHT 100.0f
-#define POINTS_TO_WIN 5
-#define PADDLE_OFFSET 20.0f
-#define BALL_RADIUS 8.0f
-#define BALL_INITIAL_SPEED_X 6.0f
-#define BALL_INITIAL_SPEED_Y 3.0f
-#define SPEED_INCREMENT_PER_POINT 0.12f
-#define CENTER_LINE_SEGMENT 28
-#define CENTER_LINE_DASH 16
-#define TITLE_FONT_SIZE 48
-#define SCORE_FONT_SIZE 28
-#define MESSAGE_FONT_SIZE 24
-#define GAME_OVER_FONT_SIZE 40
-#define SCORE_DISPLAY_FONT_SIZE 64
+#define TILE_SIZE 32.0f
+#define PLAYER_SIZE 24.0f
+#define PLAYER_SPEED 3.0f
+#define SPRITE_FRAME_SIZE 32.0f
+#define FADE_DURATION 0.25f
+#define TILE_ID_DOOR 2
+#define KEY_INTERACT KEY_ENTER
+#define DIALOGUE_FONT_SIZE 22
+#define DEFAULT_MAP_PATH "maps/room1.map"
+#define ITEM_MARKER_RADIUS 6.0f
+#define HUD_FONT_SIZE 18
 
 typedef enum {
-    START_SCREEN,
-    PLAYING,
-    NAME_ENTRY
+    STATE_EXPLORING,
+    STATE_TRANSITIONING,
+    STATE_DIALOGUE
 } GameState;
 
-static float CalculateSpeedMultiplier(int totalScore)
+static void DrawTileMap(const TileMap *map, float tileSize)
 {
-    return 1.0f + (float)totalScore * SPEED_INCREMENT_PER_POINT;
-}
-
-static void ResetBall(Ball *ball, int screenWidth, int screenHeight, float speedMultiplier)
-{
-    ball->position.x = (float)screenWidth / 2.0f;
-    ball->position.y = (float)screenHeight / 2.0f;
-    
-    // Randomize ball direction (50% chance to go left or right)
-    int direction = (rand() % 2 == 0) ? 1 : -1;
-    ball->velocity.x = BALL_INITIAL_SPEED_X * speedMultiplier * (float)direction;
-    ball->velocity.y = BALL_INITIAL_SPEED_Y * speedMultiplier * ((rand() % 2 == 0) ? 1.0f : -1.0f);
-}
-
-static void DrawPaddle(const Paddle *paddle, Color colour)
-{
-    Rectangle rec = { paddle->position.x, paddle->position.y, paddle->width, paddle->height };
-    DrawRectangleRounded(rec, 0.4f, 8, colour);
-}
-
-// X offset that centers text horizontally on screen. Callers that redraw the
-// same string every frame should cache this once instead of calling
-// MeasureTextEx per frame (see the leaderboard/title caching in main()).
-static float CenteredTextX(Font font, const char *text, int fontSize)
-{
-    Vector2 textSize = MeasureTextEx(font, text, (float)fontSize, 1);
-    return (SCREEN_WIDTH - textSize.x) / 2.0f;
-}
-
-static void DrawCenteredText(Font font, const char *text, int y, int fontSize, Color colour)
-{
-    float x = CenteredTextX(font, text, fontSize);
-    DrawTextEx(font, text, (Vector2){x, (float)y}, (float)fontSize, 1, colour);
-}
-
-// Leaderboard row text/position/colour; rebuilt only when the leaderboard
-// changes (load, or a new entry added), not every frame it's drawn.
-static void RebuildLeaderboardDisplay(Font font, const Leaderboard *lb,
-                                       char lines[][128], float lineX[],
-                                       Color lineColor[])
-{
-    for (size_t i = 0; i < lb->count; ++i) {
-        const LeaderboardEntry *e = &lb->entries[i];
-        snprintf(lines[i], 128, "%2zu.  %6.3fs   %c   %s",
-                 i + 1, (double)e->seconds, e->winner, e->initials);
-        lineX[i] = CenteredTextX(font, lines[i], MESSAGE_FONT_SIZE);
-        lineColor[i] = (e->winner == 'P')
-            ? (Color){80, 160, 255, 255}
-            : (Color){255, 80, 80, 255};
+    for (int y = 0; y < map->height; ++y) {
+        for (int x = 0; x < map->width; ++x) {
+            Color colour;
+            if (map->collision[y][x]) {
+                colour = (Color){60, 60, 80, 255};
+            } else if (map->tiles[y][x] == TILE_ID_DOOR) {
+                colour = (Color){150, 110, 60, 255};
+            } else {
+                colour = (Color){20, 20, 35, 255};
+            }
+            DrawRectangle((int)((float)x * tileSize), (int)((float)y * tileSize),
+                          (int)tileSize, (int)tileSize, colour);
+        }
     }
+}
+
+// Draws a small gold marker at the center of every item tile not yet
+// recorded in *save -- an overlay independent of the tile grid, like NPCs,
+// not a tile-recoloring convention like doors (items disappear on pickup;
+// doors don't).
+static void DrawItems(const TileMap *map, float tileSize, const SaveGame *save)
+{
+    for (int i = 0; i < map->itemCount; ++i) {
+        const Item *item = &map->items[i];
+        if (SaveGameHasItem(save, item->itemId)) continue;
+
+        Vector2 center = {
+            ((float)item->tileX + 0.5f) * tileSize,
+            ((float)item->tileY + 0.5f) * tileSize
+        };
+        DrawCircleV(center, ITEM_MARKER_RADIUS, (Color){230, 190, 60, 255});
+    }
+}
+
+// Sprite sheet: SPRITE_FRAME_SIZE square cells, columns = animFrame
+// (0 = idle, 1/2 = walk cycle), rows = facing (matches the Direction enum
+// order exactly, so no translation table is needed). tint distinguishes
+// the player (WHITE) from NPCs (a warm tint) while reusing the same sheet.
+static void DrawActorSprite(const Actor *actor, Texture2D texture, Color tint)
+{
+    if (texture.id == 0) {
+        // Asset failed to load: fall back to a placeholder box rather than
+        // drawing nothing or crashing.
+        Rectangle rec = { actor->position.x, actor->position.y, actor->width, actor->height };
+        DrawRectangleRounded(rec, 0.3f, 6, tint);
+        return;
+    }
+
+    Rectangle src = {
+        (float)actor->animFrame * SPRITE_FRAME_SIZE,
+        (float)actor->facing * SPRITE_FRAME_SIZE,
+        SPRITE_FRAME_SIZE,
+        SPRITE_FRAME_SIZE
+    };
+    // Center the sprite horizontally on the (narrower) collision box, and
+    // bottom-align it with the collision box (feet on the ground), since the
+    // visual sprite is bigger than the collision box.
+    Vector2 dest = {
+        actor->position.x + actor->width / 2.0f - SPRITE_FRAME_SIZE / 2.0f,
+        actor->position.y + actor->height - SPRITE_FRAME_SIZE
+    };
+    DrawTextureRec(texture, src, dest, tint);
+}
+
+// Clamp a camera target to the map's pixel bounds so the view never shows
+// outside the map. On an axis where the map is smaller than the screen,
+// center on that axis instead of clamping (keeps this correct for rooms
+// smaller than the viewport, even though room1.map is larger on both axes).
+static Vector2 ClampCameraTarget(Vector2 target, float mapWidthPx, float mapHeightPx,
+                                  int screenWidth, int screenHeight)
+{
+    float halfW = (float)screenWidth / 2.0f;
+    float halfH = (float)screenHeight / 2.0f;
+
+    if (mapWidthPx <= (float)screenWidth) {
+        target.x = mapWidthPx / 2.0f;
+    } else {
+        if (target.x < halfW) target.x = halfW;
+        if (target.x > mapWidthPx - halfW) target.x = mapWidthPx - halfW;
+    }
+
+    if (mapHeightPx <= (float)screenHeight) {
+        target.y = mapHeightPx / 2.0f;
+    } else {
+        if (target.y < halfH) target.y = halfH;
+        if (target.y > mapHeightPx - halfH) target.y = mapHeightPx - halfH;
+    }
+
+    return target;
+}
+
+// World-space position that centers a PLAYER_SIZE actor within tile
+// (tileX, tileY). Used for the initial spawn, warp arrivals, and NPCs.
+static Vector2 TileSpawnPosition(int tileX, int tileY)
+{
+    return (Vector2){
+        (float)tileX * TILE_SIZE + (TILE_SIZE - PLAYER_SIZE) / 2.0f,
+        (float)tileY * TILE_SIZE + (TILE_SIZE - PLAYER_SIZE) / 2.0f
+    };
+}
+
+// Tile offset one step in front of a facing direction (matches the
+// Direction enum order: DOWN, UP, LEFT, RIGHT).
+static void FacingTileOffset(Direction facing, int *dx, int *dy)
+{
+    *dx = 0;
+    *dy = 0;
+    switch (facing) {
+        case DIR_UP:    *dy = -1; break;
+        case DIR_DOWN:  *dy = 1;  break;
+        case DIR_LEFT:  *dx = -1; break;
+        case DIR_RIGHT: *dx = 1;  break;
+    }
+}
+
+// Rebuild the stationary NPC actor list from a freshly loaded map's static
+// NPC data. NPCs don't move or animate this phase, so this only needs to
+// run once per map load (initial load and every completed transition).
+static int BuildNpcActors(const TileMap *map, Actor *npcActors)
+{
+    for (int i = 0; i < map->npcCount; ++i) {
+        npcActors[i] = (Actor){
+            .position = TileSpawnPosition(map->npcs[i].tileX, map->npcs[i].tileY),
+            .width = PLAYER_SIZE,
+            .height = PLAYER_SIZE,
+            .facing = DIR_DOWN
+        };
+    }
+    return map->npcCount;
+}
+
+// Semi-transparent text box across the bottom of the screen showing the
+// current dialogue line and an advance hint. Screen-space, drawn outside
+// BeginMode2D like the fade overlay.
+static void DrawDialogueBox(Font font, const Dialogue *dialogue, int currentLine)
+{
+    Rectangle box = { 40.0f, 440.0f, (float)SCREEN_WIDTH - 80.0f, 130.0f };
+    DrawRectangleRounded(box, 0.1f, 8, (Color){10, 10, 25, 230});
+
+    if (currentLine >= 0 && currentLine < dialogue->lineCount) {
+        DrawTextEx(font, dialogue->lines[currentLine], (Vector2){box.x + 20.0f, box.y + 24.0f},
+                   (float)DIALOGUE_FONT_SIZE, 1, WHITE);
+    }
+    DrawTextEx(font, "PRESS ENTER", (Vector2){box.x + 20.0f, box.y + box.height - 32.0f},
+               (float)(DIALOGUE_FONT_SIZE - 6), 1, (Color){180, 180, 200, 255});
 }
 
 int main(void)
 {
-    // Initialization
-    srand((unsigned int)time(NULL));  // Seed random number generator
     SetTraceLogLevel(LOG_WARNING);    // Suppress INFO messages from raylib init
-    InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Purple - Pong");
+    InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Purple");
     SetTargetFPS(60);
 
-    // Load only the codepoints actually rendered by the game so Raylib does not
-    // warn about missing glyphs in Orbitron and the atlas stays compact.
-    // Characters: space ! . 0-9 : A-Z s (lowercase, used for seconds unit)
-    static const int kGameCodepoints[] = {
-        ' ', '!', '.', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', ':',
+    SaveGame save;
+    LoadSaveGame(&save);
+
+    TileMap map;
+    int spawnTileX, spawnTileY;
+    int resumedFromSave = save.mapPath[0] && LoadTileMap(&map, FindResourceFile(save.mapPath));
+    if (resumedFromSave) {
+        spawnTileX = save.spawnTileX;
+        spawnTileY = save.spawnTileY;
+    } else {
+        const char *mapPath = FindResourceFile(DEFAULT_MAP_PATH);
+        if (!LoadTileMap(&map, mapPath)) {
+            fprintf(stderr, "Failed to load map: %s\n", mapPath);
+            CloseWindow();
+            return 1;
+        }
+        spawnTileX = map.width / 2;
+        spawnTileY = map.height / 2;
+        // Correct a save whose map reference no longer resolves, so the next
+        // SaveSaveGame doesn't keep pointing at it -- collected items (if
+        // any) are preserved, only the room/spawn reference is healed.
+        snprintf(save.mapPath, sizeof(save.mapPath), "%s", DEFAULT_MAP_PATH);
+        save.spawnTileX = spawnTileX;
+        save.spawnTileY = spawnTileY;
+    }
+
+    // DrawActorSprite falls back to a placeholder box if this fails to load
+    // (texture.id == 0), so a missing/bad asset doesn't crash the game.
+    Texture2D playerTexture = LoadTexture(FindResourceFile("sprites/player.png"));
+
+    // Dialogue text needs real glyph rendering; the font was dropped in
+    // phase 1 (nothing to show) and returns here now that there is.
+    static const int kDialogueCodepoints[] = {
+        ' ', '!', '\'', ',', '.', ':', ';', '?', '-',
+        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
         'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
         'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
-        's'
+        'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
+        'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z'
     };
-    Font orbitronFont = LoadFontEx(FindFontPath(), 64, kGameCodepoints,
-                                   (int)(sizeof(kGameCodepoints) / sizeof(kGameCodepoints[0])));
-    SetTextureFilter(orbitronFont.texture, TEXTURE_FILTER_BILINEAR);
+    Font dialogueFont = LoadFontEx(FindFontPath(), 32, kDialogueCodepoints,
+                                   (int)(sizeof(kDialogueCodepoints) / sizeof(kDialogueCodepoints[0])));
+    SetTextureFilter(dialogueFont.texture, TEXTURE_FILTER_BILINEAR);
 
-    // X positions for strings that never change; measured once instead of
-    // every frame (the title is drawn in every game state).
-    float titleX = CenteredTextX(orbitronFont, "PURPLE", TITLE_FONT_SIZE);
-    float subtitleX = CenteredTextX(orbitronFont, "FASTEST WINS", SCORE_FONT_SIZE);
-    float footerX = CenteredTextX(orbitronFont, "PRESS SPACE TO PLAY", MESSAGE_FONT_SIZE);
+    float mapWidthPx = (float)map.width * TILE_SIZE;
+    float mapHeightPx = (float)map.height * TILE_SIZE;
 
-    // Initialize ball
-    Ball ball = {
-        .position = { (float)SCREEN_WIDTH / 2.0f, (float)SCREEN_HEIGHT / 2.0f },
-        .velocity = { 0.0f, 0.0f },
-        .radius = BALL_RADIUS
+    Actor player = {
+        .position = TileSpawnPosition(spawnTileX, spawnTileY),
+        .width = PLAYER_SIZE,
+        .height = PLAYER_SIZE,
+        .facing = DIR_DOWN
     };
 
-    // Initialize player paddle (left side)
-    Paddle player = {
-        .position = { PADDLE_OFFSET, (float)(SCREEN_HEIGHT - PADDLE_HEIGHT) / 2.0f },
-        .width = PADDLE_WIDTH,
-        .height = PADDLE_HEIGHT,
-        .velocity = 0.0f,
-        .score = 0
+    Actor npcActors[TILEMAP_MAX_NPCS];
+    int npcActorCount = BuildNpcActors(&map, npcActors);
+
+    // .target is set every frame below before it's ever drawn, so its
+    // initial value here doesn't matter.
+    Camera2D camera = {
+        .offset = { (float)SCREEN_WIDTH / 2.0f, (float)SCREEN_HEIGHT / 2.0f },
+        .target = { 0.0f, 0.0f },
+        .rotation = 0.0f,
+        .zoom = 1.0f
     };
 
-    // Initialize AI paddle (right side)
-    Paddle ai = {
-        .position = { (float)SCREEN_WIDTH - PADDLE_WIDTH - PADDLE_OFFSET,
-                      (float)(SCREEN_HEIGHT - PADDLE_HEIGHT) / 2.0f },
-        .width = PADDLE_WIDTH,
-        .height = PADDLE_HEIGHT,
-        .velocity = 0.0f,
-        .score = 0
-    };
+    GameState gameState = STATE_EXPLORING;
+    float fadeTimer = 0.0f;
+    int fadingOut = 1;
+    char pendingMapPath[TILEMAP_MAX_PATH_LEN];
+    int pendingSpawnTileX = 0;
+    int pendingSpawnTileY = 0;
 
-    GameState gameState = START_SCREEN;
-    float ballSpeedMultiplier = 1.0f;
-    double gameStartTime = 0.0;
-    float lastGameSeconds = 0.0f;
-
-    Leaderboard leaderboard;
-    LoadLeaderboard(&leaderboard);
-
-    // Cached leaderboard row text/position/colour; rebuilt only when the
-    // leaderboard content changes (see RebuildLeaderboardDisplay calls below).
-    char leaderboardLines[LEADERBOARD_MAX_ENTRIES][128];
-    float leaderboardLineX[LEADERBOARD_MAX_ENTRIES];
-    Color leaderboardLineColor[LEADERBOARD_MAX_ENTRIES];
-    RebuildLeaderboardDisplay(orbitronFont, &leaderboard, leaderboardLines,
-                              leaderboardLineX, leaderboardLineColor);
-
-    char initials[4] = {' ', ' ', ' ', '\0'};
-    int initialsCount = 0;
-
-    // Score display strings; rebuilt only when a score changes, not every frame
-    char playerScoreText[20];
-    char aiScoreText[20];
-    snprintf(playerScoreText, sizeof(playerScoreText), "%d", player.score);
-    snprintf(aiScoreText, sizeof(aiScoreText), "%d", ai.score);
-    // Cached text sizes; updated alongside the score strings
-    Vector2 playerScoreSize = MeasureTextEx(orbitronFont, playerScoreText,
-                                            (float)SCORE_DISPLAY_FONT_SIZE, 1);
-    Vector2 aiScoreSize = MeasureTextEx(orbitronFont, aiScoreText,
-                                        (float)SCORE_DISPLAY_FONT_SIZE, 1);
-    
-    // Set initial ball velocity using multiplier
-    ResetBall(&ball, SCREEN_WIDTH, SCREEN_HEIGHT, ballSpeedMultiplier);
+    Dialogue activeDialogue;
+    int dialogueLine = 0;
 
     // Main game loop
     while (!WindowShouldClose())
     {
-        // Update
-        if (gameState == START_SCREEN)
-        {
-            if (IsKeyPressed(KEY_SPACE)) {
-                // Reset scores and positions for new game
-                player.score = 0;
-                ai.score = 0;
-                ballSpeedMultiplier = 1.0f;
-                ResetBall(&ball, SCREEN_WIDTH, SCREEN_HEIGHT, ballSpeedMultiplier);
-                player.position.y = (float)(SCREEN_HEIGHT - PADDLE_HEIGHT) / 2.0f;
-                ai.position.y = (float)(SCREEN_HEIGHT - PADDLE_HEIGHT) / 2.0f;
-                gameStartTime = GetTime();
-                gameState = PLAYING;
-            }
-        }
-        else if (gameState == PLAYING)
-        {
-            // Player input
-            if (IsKeyDown(KEY_UP)) {
-                MovePaddleUp(&player);
+        if (gameState == STATE_EXPLORING) {
+            // Single-axis input, classic no-diagonal movement
+            float dx = 0.0f;
+            float dy = 0.0f;
+            if (IsKeyDown(KEY_LEFT)) {
+                dx = -PLAYER_SPEED;
+                player.facing = DIR_LEFT;
+            } else if (IsKeyDown(KEY_RIGHT)) {
+                dx = PLAYER_SPEED;
+                player.facing = DIR_RIGHT;
+            } else if (IsKeyDown(KEY_UP)) {
+                dy = -PLAYER_SPEED;
+                player.facing = DIR_UP;
             } else if (IsKeyDown(KEY_DOWN)) {
-                MovePaddleDown(&player);
-            } else {
-                StopPaddle(&player);
+                dy = PLAYER_SPEED;
+                player.facing = DIR_DOWN;
             }
 
-            // Update positions
-            UpdatePaddlePosition(&player, SCREEN_HEIGHT);
-            UpdateAIPaddle(&ai, ball.position, ball.radius, SCREEN_HEIGHT);
-            UpdateBallPosition(&ball);
+            MoveActor(&player, dx, dy, &map, TILE_SIZE);
+            UpdateActorAnimation(&player, dx != 0.0f || dy != 0.0f, GetFrameTime());
 
-            // Handle paddle collisions
-            HandlePaddleCollision(&ball, player.position, player.width, player.height);
-            HandlePaddleCollision(&ball, ai.position, ai.width, ai.height);
+            int playerTileX = (int)((player.position.x + player.width / 2.0f) / TILE_SIZE);
+            int playerTileY = (int)((player.position.y + player.height / 2.0f) / TILE_SIZE);
 
-            // Handle top/bottom wall collisions
-            if (IsCollidingVertical(&ball, SCREEN_HEIGHT)) {
-                ball.velocity.y *= -1.0f;
-                // Correct position to prevent re-collision on next frame
-                if (ball.position.y - ball.radius < 0.0f) {
-                    ball.position.y = ball.radius;
-                } else if (ball.position.y + ball.radius > (float)SCREEN_HEIGHT) {
-                    ball.position.y = (float)SCREEN_HEIGHT - ball.radius;
-                }
-            }
-
-            // Check for scoring (ball goes off left or right)
-            if (ball.position.x < 0.0f) {
-                // AI scores
-                ai.score++;
-                snprintf(aiScoreText, sizeof(aiScoreText), "%d", ai.score);
-                aiScoreSize = MeasureTextEx(orbitronFont, aiScoreText,
-                                            (float)SCORE_DISPLAY_FONT_SIZE, 1);
-                ballSpeedMultiplier = CalculateSpeedMultiplier(ai.score + player.score);
-                if (ai.score >= POINTS_TO_WIN) {
-                    lastGameSeconds = (float)(GetTime() - gameStartTime);
-                    // Save AI win automatically
-                    AddLeaderboardEntry(&leaderboard, "AI", 'A', lastGameSeconds);
-                    SaveLeaderboard(&leaderboard);
-                    RebuildLeaderboardDisplay(orbitronFont, &leaderboard, leaderboardLines,
-                                              leaderboardLineX, leaderboardLineColor);
-                    gameState = START_SCREEN;
-                } else {
-                    ResetBall(&ball, SCREEN_WIDTH, SCREEN_HEIGHT, ballSpeedMultiplier);
-                }
-            } else if (ball.position.x > SCREEN_WIDTH) {
-                // Player scores
-                player.score++;
-                snprintf(playerScoreText, sizeof(playerScoreText), "%d", player.score);
-                playerScoreSize = MeasureTextEx(orbitronFont, playerScoreText,
-                                                (float)SCORE_DISPLAY_FONT_SIZE, 1);
-                ballSpeedMultiplier = CalculateSpeedMultiplier(ai.score + player.score);
-                if (player.score >= POINTS_TO_WIN) {
-                    lastGameSeconds = (float)(GetTime() - gameStartTime);
-                    // Move to initials entry state
-                    initials[0] = initials[1] = initials[2] = ' ';
-                    initials[3] = '\0';
-                    initialsCount = 0;
-                    gameState = NAME_ENTRY;
-                } else {
-                    ResetBall(&ball, SCREEN_WIDTH, SCREEN_HEIGHT, ballSpeedMultiplier);
-                }
-            }
-        }
-        else if (gameState == NAME_ENTRY)
-        {
-            // Handle initials input (A-Z), backspace, and enter to save
-            int key = GetCharPressed();
-            while (key > 0) {
-                if ((key >= 'a' && key <= 'z') || (key >= 'A' && key <= 'Z')) {
-                    if (initialsCount < 3) {
-                        char c = (char)key;
-                        if (c >= 'a' && c <= 'z') c = (char)(c - 'a' + 'A');
-                        initials[initialsCount++] = c;
+            if (IsKeyPressed(KEY_INTERACT)) {
+                int fdx, fdy;
+                FacingTileOffset(player.facing, &fdx, &fdy);
+                const Npc *npc = FindNpcAt(&map, playerTileX + fdx, playerTileY + fdy);
+                if (npc) {
+                    const char *dialoguePath = FindResourceFile(npc->dialogueFile);
+                    if (LoadDialogue(&activeDialogue, dialoguePath)) {
+                        dialogueLine = 0;
+                        gameState = STATE_DIALOGUE;
+                    } else {
+                        fprintf(stderr, "Failed to load dialogue: %s\n", npc->dialogueFile);
                     }
                 }
-                key = GetCharPressed();
             }
-            if (IsKeyPressed(KEY_BACKSPACE) && initialsCount > 0) {
-                initials[--initialsCount] = ' ';
+
+            // Guarded by gameState: an NPC interaction just above may have
+            // already switched to STATE_DIALOGUE this same frame (e.g.
+            // standing on an item while facing and talking to an NPC), and
+            // a pickup here must not silently replace that dialogue.
+            const Item *item = FindItemAt(&map, playerTileX, playerTileY);
+            if (item && gameState == STATE_EXPLORING && !SaveGameHasItem(&save, item->itemId)) {
+                AddSaveGameItem(&save, item->itemId, item->name);
+                SaveSaveGame(&save);
+                activeDialogue.lineCount = 1;
+                snprintf(activeDialogue.lines[0], sizeof(activeDialogue.lines[0]),
+                         "Got: %s!", item->name);
+                dialogueLine = 0;
+                gameState = STATE_DIALOGUE;
             }
-            if (IsKeyPressed(KEY_ENTER) && initialsCount > 0) {
-                AddLeaderboardEntry(&leaderboard, initials, 'P', lastGameSeconds);
-                SaveLeaderboard(&leaderboard);
-                RebuildLeaderboardDisplay(orbitronFont, &leaderboard, leaderboardLines,
-                                          leaderboardLineX, leaderboardLineColor);
-                gameState = START_SCREEN;
+
+            // Guarded by gameState rather than "else if": an item pickup this
+            // frame (above) may have already switched to STATE_DIALOGUE, and
+            // a warp on the same tile must not immediately clobber that.
+            const Warp *warp = FindWarpAt(&map, playerTileX, playerTileY);
+            if (warp && gameState == STATE_EXPLORING) {
+                snprintf(pendingMapPath, sizeof(pendingMapPath), "%s", warp->destMap);
+                pendingSpawnTileX = warp->destTileX;
+                pendingSpawnTileY = warp->destTileY;
+                gameState = STATE_TRANSITIONING;
+                fadingOut = 1;
+                fadeTimer = 0.0f;
+            }
+        } else if (gameState == STATE_TRANSITIONING) {
+            // Input/movement are frozen until the fade completes.
+            fadeTimer += GetFrameTime();
+            if (fadingOut && fadeTimer >= FADE_DURATION) {
+                const char *destPath = FindResourceFile(pendingMapPath);
+                TileMap newMap;
+                if (LoadTileMap(&newMap, destPath)) {
+                    map = newMap;
+                    mapWidthPx = (float)map.width * TILE_SIZE;
+                    mapHeightPx = (float)map.height * TILE_SIZE;
+                    player.position = TileSpawnPosition(pendingSpawnTileX, pendingSpawnTileY);
+                    npcActorCount = BuildNpcActors(&map, npcActors);
+                    // Keep the save's resume point current.
+                    snprintf(save.mapPath, sizeof(save.mapPath), "%s", pendingMapPath);
+                    save.spawnTileX = pendingSpawnTileX;
+                    save.spawnTileY = pendingSpawnTileY;
+                    SaveSaveGame(&save);
+                } else {
+                    // Bad destMap: stay on the current (still-valid) map rather
+                    // than crashing or leaving the screen permanently black.
+                    fprintf(stderr, "Failed to load map: %s\n", pendingMapPath);
+                }
+                fadingOut = 0;
+                fadeTimer = 0.0f;
+            } else if (!fadingOut && fadeTimer >= FADE_DURATION) {
+                gameState = STATE_EXPLORING;
+            }
+        } else {
+            // STATE_DIALOGUE: input/movement are frozen; advance or close on interact.
+            if (IsKeyPressed(KEY_INTERACT)) {
+                dialogueLine++;
+                if (dialogueLine >= activeDialogue.lineCount) {
+                    gameState = STATE_EXPLORING;
+                }
             }
         }
+
+        Vector2 playerCenter = {
+            player.position.x + player.width / 2.0f,
+            player.position.y + player.height / 2.0f
+        };
+        camera.target = ClampCameraTarget(playerCenter, mapWidthPx, mapHeightPx,
+                                           SCREEN_WIDTH, SCREEN_HEIGHT);
 
         // Draw
         BeginDrawing();
         ClearBackground((Color){10, 10, 25, 255});
 
-        // Top and bottom wall lines
-        DrawLineV((Vector2){0.0f, 0.0f},
-                  (Vector2){(float)SCREEN_WIDTH, 0.0f}, (Color){255, 255, 255, 35});
-        DrawLineV((Vector2){0.0f, (float)(SCREEN_HEIGHT - 1)},
-                  (Vector2){(float)SCREEN_WIDTH, (float)(SCREEN_HEIGHT - 1)},
-                  (Color){255, 255, 255, 35});
-
-        // Draw center dashed line only during active gameplay
-        if (gameState == PLAYING) {
-            float cx = (float)(SCREEN_WIDTH / 2);
-            float halfH = (float)SCREEN_HEIGHT / 2.0f;
-            for (int i = 0; i < SCREEN_HEIGHT; i += CENTER_LINE_SEGMENT) {
-                float dashCenterY = (float)i + CENTER_LINE_DASH / 2.0f;
-                float dist = fabsf(dashCenterY - halfH);
-                float t = 1.0f - dist / halfH;          // 1 at midfield, 0 at edges
-                unsigned char alpha = (unsigned char)(30 + (int)(90.0f * t * t));
-                Rectangle r = { cx - 3.0f, (float)i, 6.0f, (float)CENTER_LINE_DASH };
-                DrawRectangleRounded(r, 0.8f, 4, (Color){255, 255, 255, alpha});
-            }
+        BeginMode2D(camera);
+        DrawTileMap(&map, TILE_SIZE);
+        DrawItems(&map, TILE_SIZE, &save);
+        for (int i = 0; i < npcActorCount; ++i) {
+            DrawActorSprite(&npcActors[i], playerTexture, (Color){255, 170, 80, 255});
         }
+        DrawActorSprite(&player, playerTexture, WHITE);
+        EndMode2D();
 
-        // Draw title (position cached; string never changes)
-        DrawTextEx(orbitronFont, "PURPLE", (Vector2){titleX, 10.0f},
-                   (float)TITLE_FONT_SIZE, 1, WHITE);
+        DrawFPS(SCREEN_WIDTH - 90, 10);
+        DrawTextEx(dialogueFont, TextFormat("ITEMS: %d", save.itemCount),
+                   (Vector2){10.0f, 10.0f}, (float)HUD_FONT_SIZE, 1, (Color){220, 220, 230, 220});
 
-        if (gameState == START_SCREEN) {
-            DrawTextEx(orbitronFont, "FASTEST WINS", (Vector2){subtitleX, 90.0f},
-                       (float)SCORE_FONT_SIZE, 1, (Color){200, 200, 220, 255});
-            int startY = 135;
-            for (size_t i = 0; i < leaderboard.count; ++i) {
-                DrawTextEx(orbitronFont, leaderboardLines[i],
-                           (Vector2){leaderboardLineX[i], (float)(startY + (int)i * 32)},
-                           (float)MESSAGE_FONT_SIZE, 1, leaderboardLineColor[i]);
-            }
-            DrawTextEx(orbitronFont, "PRESS SPACE TO PLAY",
-                       (Vector2){footerX, (float)(SCREEN_HEIGHT - 70)},
-                       (float)MESSAGE_FONT_SIZE, 1, (Color){180, 180, 200, 255});
-        } else if (gameState == PLAYING) {
-            DrawPaddle(&player, (Color){80, 160, 255, 255});
-            DrawPaddle(&ai, (Color){255, 80, 80, 255});
-
-            // Ball: outer glow, inner glow, solid core
-            DrawCircleV(ball.position, ball.radius + 6.0f, (Color){150, 80, 255, 35});
-            DrawCircleV(ball.position, ball.radius + 3.0f, (Color){200, 140, 255, 80});
-            DrawCircleV(ball.position, ball.radius, WHITE);
-
-            // Scores: large numbers centered in each half
-            DrawTextEx(orbitronFont, playerScoreText,
-                       (Vector2){SCREEN_WIDTH / 4.0f - playerScoreSize.x / 2.0f, 20.0f},
-                       (float)SCORE_DISPLAY_FONT_SIZE, 1, (Color){80, 160, 255, 130});
-
-            DrawTextEx(orbitronFont, aiScoreText,
-                       (Vector2){3.0f * SCREEN_WIDTH / 4.0f - aiScoreSize.x / 2.0f, 20.0f},
-                       (float)SCORE_DISPLAY_FONT_SIZE, 1, (Color){255, 80, 80, 130});
-        } else if (gameState == NAME_ENTRY) {
-            DrawCenteredText(orbitronFont, "YOU WIN!", 180,
-                             GAME_OVER_FONT_SIZE, (Color){80, 255, 120, 255});
-
-            // Build display with underscores for empty slots and blinking cursor
-            char display[4];
-            for (int i = 0; i < 3; i++) {
-                if (i < initialsCount) {
-                    display[i] = initials[i];
-                } else if (i == initialsCount && (int)(GetTime() * 2) % 2 == 0) {
-                    display[i] = '|';
-                } else {
-                    display[i] = '_';
-                }
-            }
-            display[3] = '\0';
-            char prompt[32];
-            snprintf(prompt, sizeof(prompt), "INITIALS: %s", display);
-            DrawCenteredText(orbitronFont, prompt, 260,
-                             GAME_OVER_FONT_SIZE - 8, WHITE);
-            DrawCenteredText(orbitronFont, "PRESS ENTER TO SAVE", 330,
-                             MESSAGE_FONT_SIZE, (Color){140, 140, 160, 255});
+        if (gameState == STATE_TRANSITIONING) {
+            float progress = fadeTimer / FADE_DURATION;
+            if (progress > 1.0f) progress = 1.0f;
+            float alpha = fadingOut ? progress : (1.0f - progress);
+            DrawRectangle(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT,
+                          (Color){0, 0, 0, (unsigned char)(alpha * 255.0f)});
+        } else if (gameState == STATE_DIALOGUE) {
+            DrawDialogueBox(dialogueFont, &activeDialogue, dialogueLine);
         }
-
-        // FPS counter (subtle, top-right)
-        DrawTextEx(orbitronFont, TextFormat("%d FPS", GetFPS()),
-                   (Vector2){(float)SCREEN_WIDTH - 90.0f, 12.0f}, 16.0f, 1,
-                   (Color){255, 255, 255, 60});
 
         EndDrawing();
     }
 
+    // Final safety-net save, in case the window closed between transitions
+    // (the save is otherwise kept current on every completed transition and
+    // item pickup).
+    SaveSaveGame(&save);
+
     // De-Initialization
-    UnloadFont(orbitronFont);
+    UnloadFont(dialogueFont);
+    UnloadTexture(playerTexture);
     CloseWindow();
     return 0;
 }
