@@ -69,3 +69,8 @@ NPCS
 0
 ITEMS
 0
+ENEMIES
+3
+10,22,slime
+32,14,slime
+15,5,slime

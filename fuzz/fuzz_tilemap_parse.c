@@ -15,7 +15,7 @@
       - Missing/misspelled TILES, COLLISION, WARPS, NPCS, or ITEMS markers
       - Rows with too few/too many columns, non-numeric cells, out-of-range
         values (>255 for TILES, anything but 0/1 for COLLISION)
-      - Malformed WARPS/NPCS/ITEMS sections: bad count, missing fields,
+      - Malformed WARPS/NPCS/ITEMS/ENEMIES sections: bad count, missing fields,
         non-numeric or negative coordinates/itemId, an out-of-bounds tile,
         an empty destMap/dialogueFile/itemName
       - Lines longer than the parser's line buffer (truncation path)
@@ -152,6 +152,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     }
     for (int i = 0; i < map.itemCount; ++i) {
         if (map.items[i].name[0] == '\0' || strchr(map.items[i].name, ';')) __builtin_trap();
+    }
+
+    /* ----- Invariant 9: enemyCount is bounded, and every enemy spawn is
+     * inside the map with a known type ----- */
+    if (map.enemyCount < 0 || map.enemyCount > TILEMAP_MAX_ENEMIES) __builtin_trap();
+    for (int i = 0; i < map.enemyCount; ++i) {
+        const EnemySpawn *e = &map.enemies[i];
+        if (e->tileX < 0 || e->tileY < 0 || e->tileX >= map.width || e->tileY >= map.height) {
+            __builtin_trap();
+        }
+        if (e->type != ENEMY_SLIME) __builtin_trap();
     }
 
     return 0;

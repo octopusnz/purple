@@ -8,8 +8,11 @@
 ========================================================================= */
 
 #include <raylib/raylib.h>
+#include <math.h>
 #include <stdio.h>
+#include <time.h>
 #include "actor.h"
+#include "combat.h"
 #include "dialogue.h"
 #include "game.h"
 #include "savegame.h"
@@ -23,6 +26,8 @@
 #define FADE_DURATION 0.25f
 #define TILE_ID_DOOR 2
 #define KEY_INTERACT KEY_ENTER
+#define KEY_ATTACK KEY_SPACE
+#define FLASH_PERIOD 0.1f
 #define DIALOGUE_FONT_SIZE 22
 #define DEFAULT_MAP_PATH "maps/room1.map"
 #define ITEM_MARKER_RADIUS 6.0f
@@ -98,6 +103,49 @@ static void DrawActorSprite(const Actor *actor, Texture2D texture, Color tint)
         actor->position.y + actor->height - SPRITE_FRAME_SIZE
     };
     DrawTextureRec(texture, src, dest, tint);
+}
+
+// True during the "off" half of each FLASH_PERIOD while timer runs, so a
+// hurt or invulnerable actor blinks.
+static int FlashHidden(float timer)
+{
+    return timer > 0.0f && fmodf(timer, FLASH_PERIOD * 2.0f) < FLASH_PERIOD;
+}
+
+// Slimes are drawn as shapes (there's no enemy sprite sheet yet): a green
+// blob with eyes on the side it's facing, white while hurt.
+static void DrawEnemies(const Enemy *enemies, int count)
+{
+    for (int i = 0; i < count; ++i) {
+        const Enemy *enemy = &enemies[i];
+        if (!IsEnemyAlive(enemy)) continue;
+        const Actor *a = &enemy->actor;
+        Rectangle body = { a->position.x, a->position.y, a->width, a->height };
+        Color colour = FlashHidden(enemy->hurtTimer) ? WHITE : (Color){90, 200, 110, 255};
+        DrawRectangleRounded(body, 0.7f, 8, colour);
+
+        float cx = a->position.x + a->width / 2.0f;
+        float eyeY = a->position.y + a->height * 0.4f;
+        float shift = (a->facing == DIR_LEFT) ? -3.0f : (a->facing == DIR_RIGHT) ? 3.0f : 0.0f;
+        if (a->facing != DIR_UP) {
+            DrawCircleV((Vector2){cx - 4.0f + shift, eyeY}, 2.0f, (Color){20, 40, 25, 255});
+            DrawCircleV((Vector2){cx + 4.0f + shift, eyeY}, 2.0f, (Color){20, 40, 25, 255});
+        }
+    }
+}
+
+// Health as a row of pips under the item count: filled for each point
+// left, outlined for each point lost.
+static void DrawHealth(const PlayerCombat *pc)
+{
+    for (int i = 0; i < PLAYER_MAX_HEALTH; ++i) {
+        Rectangle pip = { 10.0f + (float)i * 18.0f, 34.0f, 14.0f, 14.0f };
+        if (i < pc->health) {
+            DrawRectangleRounded(pip, 0.3f, 4, (Color){220, 60, 70, 255});
+        } else {
+            DrawRectangleRoundedLines(pip, 0.3f, 4, (Color){120, 50, 60, 255});
+        }
+    }
 }
 
 // Rebuild the stationary NPC actor list from a freshly loaded map's static
@@ -204,6 +252,17 @@ int main(void)
     Actor npcActors[TILEMAP_MAX_NPCS];
     int npcActorCount = BuildNpcActors(&map, npcActors);
 
+    PlayerCombat playerCombat;
+    InitPlayerCombat(&playerCombat);
+    // Enemies respawn whenever their room is (re)loaded; the seed only
+    // varies how they wander, so it's bumped per load for variety.
+    unsigned int enemySeed = (unsigned int)time(NULL);
+    Enemy enemies[TILEMAP_MAX_ENEMIES];
+    int enemyCount = SpawnEnemies(&map, enemies, TILEMAP_MAX_ENEMIES, enemySeed++);
+    // Set when the player is defeated: closing the defeat message then
+    // respawns them at the room's entry point.
+    int respawnPending = 0;
+
     // .target is set every frame below before it's ever drawn, so its
     // initial value here doesn't matter.
     Camera2D camera = {
@@ -233,22 +292,36 @@ int main(void)
     while (!WindowShouldClose())
     {
         if (gameState == STATE_EXPLORING) {
+            float frameTime = GetFrameTime();
+            UpdatePlayerCombat(&playerCombat, frameTime);
+
             // Single-axis input, classic no-diagonal movement
+            float inputDx = 0.0f;
+            float inputDy = 0.0f;
+            Direction inputFacing = player.facing;
+            if (IsKeyDown(KEY_LEFT)) {
+                inputDx = -PLAYER_SPEED;
+                inputFacing = DIR_LEFT;
+            } else if (IsKeyDown(KEY_RIGHT)) {
+                inputDx = PLAYER_SPEED;
+                inputFacing = DIR_RIGHT;
+            } else if (IsKeyDown(KEY_UP)) {
+                inputDy = -PLAYER_SPEED;
+                inputFacing = DIR_UP;
+            } else if (IsKeyDown(KEY_DOWN)) {
+                inputDy = PLAYER_SPEED;
+                inputFacing = DIR_DOWN;
+            }
+            // No turning mid-swing or while being knocked back.
+            if (!IsAttacking(&playerCombat) && playerCombat.knockbackTimer <= 0.0f) {
+                player.facing = inputFacing;
+            }
+            if (IsKeyPressed(KEY_ATTACK)) {
+                TryStartAttack(&playerCombat);
+            }
             float dx = 0.0f;
             float dy = 0.0f;
-            if (IsKeyDown(KEY_LEFT)) {
-                dx = -PLAYER_SPEED;
-                player.facing = DIR_LEFT;
-            } else if (IsKeyDown(KEY_RIGHT)) {
-                dx = PLAYER_SPEED;
-                player.facing = DIR_RIGHT;
-            } else if (IsKeyDown(KEY_UP)) {
-                dy = -PLAYER_SPEED;
-                player.facing = DIR_UP;
-            } else if (IsKeyDown(KEY_DOWN)) {
-                dy = PLAYER_SPEED;
-                player.facing = DIR_DOWN;
-            }
+            PlayerCombatMovement(&playerCombat, inputDx, inputDy, &dx, &dy);
 
             // NPCs are solid: the player walks around them, not through.
             Rectangle npcBoxes[TILEMAP_MAX_NPCS];
@@ -257,13 +330,31 @@ int main(void)
                                            npcActors[i].width, npcActors[i].height };
             }
             MoveActorWithBlockers(&player, dx, dy, &map, TILE_SIZE, npcBoxes, npcActorCount);
-            UpdateActorAnimation(&player, dx != 0.0f || dy != 0.0f, GetFrameTime());
+            UpdateActorAnimation(&player, dx != 0.0f || dy != 0.0f, frameTime);
+
+            // Enemies move (NPCs block them too), then the sword and
+            // contact damage resolve against their new positions.
+            for (int i = 0; i < enemyCount; ++i) {
+                UpdateEnemy(&enemies[i], &player, &map, npcBoxes, npcActorCount, frameTime);
+            }
+            ResolveSwordHits(&playerCombat, &player, enemies, enemyCount);
+            ResolveContactDamage(&playerCombat, &player, enemies, enemyCount);
+            if (IsPlayerDefeated(&playerCombat)) {
+                activeDialogue.lineCount = 1;
+                snprintf(activeDialogue.lines[0], sizeof(activeDialogue.lines[0]),
+                         "You were defeated!");
+                dialogueLine = 0;
+                respawnPending = 1;
+                gameState = STATE_DIALOGUE;
+            }
 
             int playerTileX = 0;
             int playerTileY = 0;
             ActorCenterTile(&player, &playerTileX, &playerTileY);
 
-            if (IsKeyPressed(KEY_INTERACT)) {
+            // Guarded by gameState: a defeat just above has already opened
+            // its message, which an NPC conversation must not replace.
+            if (gameState == STATE_EXPLORING && IsKeyPressed(KEY_INTERACT)) {
                 int fdx, fdy;
                 FacingTileOffset(player.facing, &fdx, &fdy);
                 const Npc *npc = FindNpcAt(&map, playerTileX + fdx, playerTileY + fdy);
@@ -338,6 +429,10 @@ int main(void)
                     lastTileX = pendingSpawnTileX;
                     lastTileY = pendingSpawnTileY;
                     npcActorCount = BuildNpcActors(&map, npcActors);
+                    enemyCount = SpawnEnemies(&map, enemies, TILEMAP_MAX_ENEMIES, enemySeed++);
+                    // Don't carry a swing or knockback into the new room.
+                    playerCombat.attackTimer = 0.0f;
+                    playerCombat.knockbackTimer = 0.0f;
                     // Keep the save's resume point current.
                     snprintf(save.mapPath, sizeof(save.mapPath), "%s", pendingMapPath);
                     save.spawnTileX = pendingSpawnTileX;
@@ -362,6 +457,18 @@ int main(void)
                 dialogueLine++;
                 if (dialogueLine >= activeDialogue.lineCount) {
                     gameState = STATE_EXPLORING;
+                    if (respawnPending) {
+                        // Back to the room's entry point at full health,
+                        // reloading the room so its enemies reset too.
+                        respawnPending = 0;
+                        InitPlayerCombat(&playerCombat);
+                        snprintf(pendingMapPath, sizeof(pendingMapPath), "%s", save.mapPath);
+                        pendingSpawnTileX = save.spawnTileX;
+                        pendingSpawnTileY = save.spawnTileY;
+                        gameState = STATE_TRANSITIONING;
+                        fadingOut = 1;
+                        fadeTimer = 0.0f;
+                    }
                 }
             }
         }
@@ -383,12 +490,19 @@ int main(void)
         for (int i = 0; i < npcActorCount; ++i) {
             DrawActorSprite(&npcActors[i], playerTexture, (Color){255, 170, 80, 255});
         }
-        DrawActorSprite(&player, playerTexture, WHITE);
+        DrawEnemies(enemies, enemyCount);
+        if (!FlashHidden(playerCombat.invulnTimer)) {
+            DrawActorSprite(&player, playerTexture, WHITE);
+        }
+        if (IsAttacking(&playerCombat)) {
+            DrawRectangleRec(SwordHitbox(&player), (Color){220, 225, 240, 255});
+        }
         EndMode2D();
 
         DrawFPS(SCREEN_WIDTH - 90, 10);
         DrawTextEx(dialogueFont, TextFormat("ITEMS: %d", save.itemCount),
                    (Vector2){10.0f, 10.0f}, (float)HUD_FONT_SIZE, 1, (Color){220, 220, 230, 220});
+        DrawHealth(&playerCombat);
 
         if (gameState == STATE_TRANSITIONING) {
             float progress = fadeTimer / FADE_DURATION;

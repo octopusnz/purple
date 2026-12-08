@@ -4,7 +4,7 @@
     Copyright (c) 2026 Jacob Doherty
     SPDX-License-Identifier: MIT
     File: test.c
-    Description: Unit tests for actor, dialogue, leaderboard, resource, savegame, and
+    Description: Unit tests for actor, combat, dialogue, leaderboard, resource, savegame, and
                  tilemap modules
 ========================================================================= */
 
@@ -13,6 +13,7 @@
 #include "unity/unity.h"
 #include <raylib/raylib.h>
 #include "../actor.h"
+#include "../combat.h"
 #include "../dialogue.h"
 #include "../fileio.h"
 #include "../game.h"
@@ -3032,6 +3033,383 @@ void test_MoveActorWithBlockers_NonFinitePositionHealsNotRestored(void) {
     TEST_ASSERT_TRUE(isfinite(actor.position.x));
 }
 
+// ==================== Map ENEMIES section ====================
+
+void test_LoadTileMap_ParsesEnemiesSection(void) {
+    const char *path = WriteTempMapFile(MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n0\n"
+                                        "ENEMIES\n2\n0,0,slime\n1,0,slime\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_TRUE(LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(2, map.enemyCount);
+    TEST_ASSERT_EQUAL_INT(1, map.enemies[1].tileX);
+    TEST_ASSERT_EQUAL_INT(0, map.enemies[1].tileY);
+    TEST_ASSERT_EQUAL_INT(ENEMY_SLIME, map.enemies[1].type);
+}
+
+void test_LoadTileMap_EnemiesSectionIsOptional(void) {
+    const char *path = WriteTempMapFile(MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n0\n\n\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_TRUE(LoadTileMap(&map, path));  // trailing blank lines are fine
+    TEST_ASSERT_EQUAL_INT(0, map.enemyCount);
+    TEST_ASSERT_TRUE(LoadMapText(MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n0\nENEMIES\n0\n\n"));
+}
+
+void test_LoadTileMap_RejectsMalformedEnemies(void) {
+    const char *bad[] = {
+        "ENEMYS\n0\n",                        // misspelled marker
+        "junk\n",                             // anything else after ITEMS
+        "ENEMIES\n",                          // missing count
+        "ENEMIES\n-1\n",                      // negative count
+        "ENEMIES\n17\n",                      // over TILEMAP_MAX_ENEMIES
+        "ENEMIES\n2\n0,0,slime\n",            // fewer lines than the count
+        "ENEMIES\n1\n0,0,dragon\n",           // unknown type
+        "ENEMIES\n1\n0,0,Slime\n",            // type names are case-sensitive
+        "ENEMIES\n1\n0,0\n",                  // missing type
+        "ENEMIES\n1\n0,0,slime,extra\n",      // extra field
+        "ENEMIES\n1\n2,0,slime\n",            // x out of bounds (width 2)
+        "ENEMIES\n1\n0,1,slime\n",            // y out of bounds (height 1)
+        "ENEMIES\n1\n-1,0,slime\n",           // negative coordinate
+        "ENEMIES\n0\nmore\n",                 // trailing text after ENEMIES
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        char content[256];
+        snprintf(content, sizeof(content), MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n0\n%s", bad[i]);
+        TEST_ASSERT_FALSE_MESSAGE(LoadMapText(content), bad[i]);
+    }
+}
+
+void test_LoadTileMap_FailedEnemiesClearsMap(void) {
+    const char *path = WriteTempMapFile(MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n0\n"
+                                        "ENEMIES\n1\n9,9,slime\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_FALSE(LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(0, map.width);
+    TEST_ASSERT_EQUAL_INT(0, map.enemyCount);
+}
+
+void test_ShippedMaps_LoadAndSpawnEveryEnemy(void) {
+    // Every slime placed in the real rooms must be on a tile it can stand
+    // on; SpawnEnemies silently skips any that aren't.
+    const char *maps[] = { "maps/room1.map", "maps/room2.map" };
+    for (size_t i = 0; i < sizeof(maps) / sizeof(maps[0]); ++i) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s", find_resource_directory(), maps[i]);
+        TileMap map;
+        TEST_ASSERT_TRUE_MESSAGE(LoadTileMap(&map, path), maps[i]);
+        TEST_ASSERT_TRUE_MESSAGE(map.enemyCount > 0, maps[i]);
+        Enemy enemies[TILEMAP_MAX_ENEMIES];
+        TEST_ASSERT_EQUAL_INT_MESSAGE(map.enemyCount,
+            SpawnEnemies(&map, enemies, TILEMAP_MAX_ENEMIES, 1u), maps[i]);
+    }
+}
+
+// ==================== Combat ====================
+
+// An open w x h room (all walkable), built in memory.
+static void MakeOpenMap(TileMap *map, int w, int h) {
+    memset(map, 0, sizeof(*map));
+    map->width = w;
+    map->height = h;
+}
+
+static Actor ActorAtTile(int tx, int ty, Direction facing) {
+    return (Actor){ .position = TileSpawnPosition(tx, ty), .width = PLAYER_SIZE,
+                    .height = PLAYER_SIZE, .facing = facing };
+}
+
+static Enemy SlimeAtTile(int tx, int ty) {
+    TileMap map;
+    MakeOpenMap(&map, tx + 2, ty + 2);
+    map.enemyCount = 1;
+    map.enemies[0] = (EnemySpawn){ .tileX = tx, .tileY = ty, .type = ENEMY_SLIME };
+    Enemy e;
+    TEST_ASSERT_EQUAL_INT(1, SpawnEnemies(&map, &e, 1, 7u));
+    return e;
+}
+
+void test_InitPlayerCombat_FullHealthNoTimers(void) {
+    PlayerCombat pc;
+    InitPlayerCombat(&pc);
+    TEST_ASSERT_EQUAL_INT(PLAYER_MAX_HEALTH, pc.health);
+    TEST_ASSERT_FALSE(IsAttacking(&pc));
+    TEST_ASSERT_FALSE(IsPlayerDefeated(&pc));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, pc.invulnTimer);
+    InitPlayerCombat(NULL);  // must not crash
+}
+
+void test_TryStartAttack_RespectsSwingAndCooldown(void) {
+    PlayerCombat pc;
+    InitPlayerCombat(&pc);
+    TEST_ASSERT_TRUE(TryStartAttack(&pc));
+    TEST_ASSERT_TRUE(IsAttacking(&pc));
+    TEST_ASSERT_FALSE(TryStartAttack(&pc));          // mid-swing
+
+    // The cooldown doesn't start until the swing ends.
+    UpdatePlayerCombat(&pc, ATTACK_DURATION + 0.01f);
+    TEST_ASSERT_FALSE(IsAttacking(&pc));
+    TEST_ASSERT_EQUAL_FLOAT(ATTACK_COOLDOWN, pc.cooldownTimer);
+    TEST_ASSERT_FALSE(TryStartAttack(&pc));          // cooling down
+
+    UpdatePlayerCombat(&pc, ATTACK_COOLDOWN + 0.01f);
+    TEST_ASSERT_TRUE(TryStartAttack(&pc));
+}
+
+void test_TryStartAttack_NotWhenDefeatedOrNull(void) {
+    PlayerCombat pc;
+    InitPlayerCombat(&pc);
+    pc.health = 0;
+    TEST_ASSERT_FALSE(TryStartAttack(&pc));
+    TEST_ASSERT_FALSE(TryStartAttack(NULL));
+}
+
+void test_UpdatePlayerCombat_IgnoresBadDeltaTime(void) {
+    PlayerCombat pc;
+    InitPlayerCombat(&pc);
+    TryStartAttack(&pc);
+    UpdatePlayerCombat(&pc, NAN);
+    UpdatePlayerCombat(&pc, INFINITY);
+    UpdatePlayerCombat(&pc, -1.0f);
+    TEST_ASSERT_EQUAL_FLOAT(ATTACK_DURATION, pc.attackTimer);
+    UpdatePlayerCombat(&pc, 1000.0f);  // timers stop at zero, never negative
+    UpdatePlayerCombat(&pc, 1000.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, pc.attackTimer);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, pc.cooldownTimer);
+    UpdatePlayerCombat(NULL, 1.0f);    // must not crash
+}
+
+void test_SwordHitbox_ExtendsInFrontOfEachFacing(void) {
+    Actor a = { .position = {100.0f, 200.0f}, .width = 24.0f, .height = 24.0f };
+    a.facing = DIR_RIGHT;
+    Rectangle r = SwordHitbox(&a);
+    TEST_ASSERT_EQUAL_FLOAT(124.0f, r.x);
+    TEST_ASSERT_EQUAL_FLOAT(SWORD_REACH, r.width);
+    TEST_ASSERT_EQUAL_FLOAT(212.0f - SWORD_WIDTH / 2.0f, r.y);
+    a.facing = DIR_LEFT;
+    r = SwordHitbox(&a);
+    TEST_ASSERT_EQUAL_FLOAT(100.0f - SWORD_REACH, r.x);
+    a.facing = DIR_UP;
+    r = SwordHitbox(&a);
+    TEST_ASSERT_EQUAL_FLOAT(200.0f - SWORD_REACH, r.y);
+    TEST_ASSERT_EQUAL_FLOAT(SWORD_WIDTH, r.width);
+    a.facing = DIR_DOWN;
+    r = SwordHitbox(&a);
+    TEST_ASSERT_EQUAL_FLOAT(224.0f, r.y);
+    TEST_ASSERT_EQUAL_FLOAT(SWORD_REACH, r.height);
+    r = SwordHitbox(NULL);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, r.width);
+}
+
+void test_KnockbackDirection_SnapsToDominantAxis(void) {
+    Rectangle a = {0.0f, 0.0f, 10.0f, 10.0f};
+    Rectangle right = {20.0f, 5.0f, 10.0f, 10.0f};
+    Rectangle up = {3.0f, -30.0f, 10.0f, 10.0f};
+    Rectangle diag = {10.0f, 10.0f, 10.0f, 10.0f};
+    Vector2 d = KnockbackDirection(a, right);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, d.x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, d.y);
+    d = KnockbackDirection(a, up);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, d.x);
+    TEST_ASSERT_EQUAL_FLOAT(-1.0f, d.y);
+    d = KnockbackDirection(a, diag);   // tie goes to x
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, d.x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, d.y);
+    d = KnockbackDirection(a, a);      // same center: no push
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, d.x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, d.y);
+    Rectangle bad = {NAN, 0.0f, 10.0f, 10.0f};
+    d = KnockbackDirection(a, bad);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, d.x);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, d.y);
+}
+
+void test_PlayerCombatMovement_KnockbackThenSwingThenInput(void) {
+    PlayerCombat pc;
+    InitPlayerCombat(&pc);
+    float dx, dy;
+    PlayerCombatMovement(&pc, 3.0f, 0.0f, &dx, &dy);
+    TEST_ASSERT_EQUAL_FLOAT(3.0f, dx);
+
+    TryStartAttack(&pc);
+    PlayerCombatMovement(&pc, 3.0f, 0.0f, &dx, &dy);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, dx);  // rooted while swinging
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, dy);
+
+    DamagePlayer(&pc, 1, (Vector2){0.0f, -1.0f});
+    PlayerCombatMovement(&pc, 3.0f, 0.0f, &dx, &dy);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, dx);  // knockback overrides even a swing
+    TEST_ASSERT_EQUAL_FLOAT(-KNOCKBACK_SPEED, dy);
+
+    PlayerCombatMovement(NULL, 1.0f, 2.0f, &dx, &dy);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, dx);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, dy);
+    PlayerCombatMovement(&pc, 1.0f, 2.0f, NULL, &dy);  // must not crash
+}
+
+void test_DamagePlayer_InvulnerabilityAndDefeat(void) {
+    PlayerCombat pc;
+    InitPlayerCombat(&pc);
+    Vector2 push = {1.0f, 0.0f};
+    TEST_ASSERT_TRUE(DamagePlayer(&pc, 1, push));
+    TEST_ASSERT_EQUAL_INT(PLAYER_MAX_HEALTH - 1, pc.health);
+    TEST_ASSERT_EQUAL_FLOAT(PLAYER_INVULN_TIME, pc.invulnTimer);
+    TEST_ASSERT_FALSE(DamagePlayer(&pc, 1, push));   // still invulnerable
+    TEST_ASSERT_EQUAL_INT(PLAYER_MAX_HEALTH - 1, pc.health);
+
+    UpdatePlayerCombat(&pc, PLAYER_INVULN_TIME + 0.01f);
+    TEST_ASSERT_FALSE(DamagePlayer(&pc, 0, push));   // no zero/negative damage
+    TEST_ASSERT_FALSE(DamagePlayer(&pc, -3, push));
+    TEST_ASSERT_TRUE(DamagePlayer(&pc, 100, push));  // overkill clamps to 0
+    TEST_ASSERT_EQUAL_INT(0, pc.health);
+    TEST_ASSERT_TRUE(IsPlayerDefeated(&pc));
+
+    UpdatePlayerCombat(&pc, PLAYER_INVULN_TIME + 0.01f);
+    TEST_ASSERT_FALSE(DamagePlayer(&pc, 1, push));   // already defeated
+    TEST_ASSERT_FALSE(DamagePlayer(NULL, 1, push));
+}
+
+void test_SpawnEnemies_SkipsBadTilesAndCapsCount(void) {
+    TileMap map;
+    MakeOpenMap(&map, 4, 4);
+    map.collision[1][1] = 1;
+    map.enemyCount = 3;
+    map.enemies[0] = (EnemySpawn){ 0, 0, ENEMY_SLIME };
+    map.enemies[1] = (EnemySpawn){ 1, 1, ENEMY_SLIME };  // solid: skipped
+    map.enemies[2] = (EnemySpawn){ 3, 3, ENEMY_SLIME };
+    Enemy enemies[TILEMAP_MAX_ENEMIES];
+    TEST_ASSERT_EQUAL_INT(2, SpawnEnemies(&map, enemies, TILEMAP_MAX_ENEMIES, 0u));
+    TEST_ASSERT_EQUAL_INT(SLIME_HEALTH, enemies[1].health);
+    TEST_ASSERT_EQUAL_FLOAT(TileSpawnPosition(3, 3).x, enemies[1].actor.position.x);
+    TEST_ASSERT_NOT_EQUAL(0u, enemies[0].rng);        // seed 0 still works
+    TEST_ASSERT_EQUAL_INT(1, SpawnEnemies(&map, enemies, 1, 0u));
+    TEST_ASSERT_EQUAL_INT(0, SpawnEnemies(&map, enemies, 0, 0u));
+    TEST_ASSERT_EQUAL_INT(0, SpawnEnemies(NULL, enemies, 4, 0u));
+}
+
+void test_HitEnemy_HurtWindowAndDefeat(void) {
+    Enemy e = SlimeAtTile(1, 1);
+    Vector2 push = {1.0f, 0.0f};
+    TEST_ASSERT_TRUE(HitEnemy(&e, 1, push));
+    TEST_ASSERT_EQUAL_INT(SLIME_HEALTH - 1, e.health);
+    TEST_ASSERT_FALSE(HitEnemy(&e, 1, push));        // still hurt
+    e.hurtTimer = 0.0f;
+    TEST_ASSERT_FALSE(HitEnemy(&e, 0, push));
+    TEST_ASSERT_TRUE(HitEnemy(&e, 5, push));
+    TEST_ASSERT_EQUAL_INT(0, e.health);
+    TEST_ASSERT_FALSE(IsEnemyAlive(&e));
+    e.hurtTimer = 0.0f;
+    TEST_ASSERT_FALSE(HitEnemy(&e, 1, push));        // already defeated
+    TEST_ASSERT_FALSE(HitEnemy(NULL, 1, push));
+}
+
+void test_UpdateEnemy_ChasesNearbyPlayerAlongDominantAxis(void) {
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    Enemy e = SlimeAtTile(2, 2);
+    Actor player = ActorAtTile(5, 3, DIR_DOWN);  // 3 tiles right, 1 down
+    float startX = e.actor.position.x;
+    float startY = e.actor.position.y;
+    UpdateEnemy(&e, &player, &map, NULL, 0, 1.0f / 60.0f);
+    TEST_ASSERT_EQUAL_FLOAT(startX + SLIME_CHASE_SPEED, e.actor.position.x);
+    TEST_ASSERT_EQUAL_FLOAT(startY, e.actor.position.y);
+    TEST_ASSERT_EQUAL_INT(DIR_RIGHT, e.actor.facing);
+}
+
+void test_UpdateEnemy_IgnoresDistantPlayerAndStaysInBounds(void) {
+    TileMap map;
+    MakeOpenMap(&map, 8, 8);
+    for (int i = 0; i < 8; ++i) {
+        map.collision[0][i] = map.collision[7][i] = 1;
+        map.collision[i][0] = map.collision[i][7] = 1;
+    }
+    Enemy a = SlimeAtTile(3, 3);
+    Enemy b = a;
+    Actor far = ActorAtTile(200, 200, DIR_DOWN);
+    // Wandering is deterministic for a given rng state, and never leaves
+    // walkable space however long it runs.
+    for (int frame = 0; frame < 3000; ++frame) {
+        UpdateEnemy(&a, &far, &map, NULL, 0, 1.0f / 60.0f);
+        UpdateEnemy(&b, NULL, &map, NULL, 0, 1.0f / 60.0f);
+        Rectangle box = { a.actor.position.x, a.actor.position.y, a.actor.width, a.actor.height };
+        TEST_ASSERT_FALSE(BoxCollidesTileMap(&map, box, TILE_SIZE));
+    }
+    TEST_ASSERT_EQUAL_FLOAT(b.actor.position.x, a.actor.position.x);
+    TEST_ASSERT_EQUAL_FLOAT(b.actor.position.y, a.actor.position.y);
+}
+
+void test_UpdateEnemy_KnockbackThenRecovers(void) {
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    Enemy e = SlimeAtTile(5, 5);
+    Actor far = ActorAtTile(200, 200, DIR_DOWN);
+    HitEnemy(&e, 1, (Vector2){0.0f, 1.0f});
+    float startY = e.actor.position.y;
+    UpdateEnemy(&e, &far, &map, NULL, 0, 1.0f / 60.0f);
+    TEST_ASSERT_EQUAL_FLOAT(startY + KNOCKBACK_SPEED, e.actor.position.y);
+    for (int i = 0; i < 60; ++i) UpdateEnemy(&e, &far, &map, NULL, 0, 1.0f / 60.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, e.hurtTimer);
+    TEST_ASSERT_TRUE(HitEnemy(&e, 1, (Vector2){0.0f, 1.0f}));  // hittable again
+}
+
+void test_UpdateEnemy_DefeatedEnemyDoesNotMove(void) {
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    Enemy e = SlimeAtTile(2, 2);
+    e.health = 0;
+    Actor player = ActorAtTile(3, 2, DIR_DOWN);
+    float x = e.actor.position.x;
+    UpdateEnemy(&e, &player, &map, NULL, 0, 1.0f / 60.0f);
+    TEST_ASSERT_EQUAL_FLOAT(x, e.actor.position.x);
+    UpdateEnemy(NULL, &player, &map, NULL, 0, 1.0f);  // must not crash
+}
+
+void test_ResolveSwordHits_OnlyInFrontAndOncePerSwing(void) {
+    PlayerCombat pc;
+    InitPlayerCombat(&pc);
+    Actor player = ActorAtTile(5, 5, DIR_RIGHT);
+    Enemy enemies[2] = { SlimeAtTile(6, 5), SlimeAtTile(4, 5) };  // in front, behind
+    TEST_ASSERT_EQUAL_INT(0, ResolveSwordHits(&pc, &player, enemies, 2));  // not swinging
+
+    TryStartAttack(&pc);
+    TEST_ASSERT_EQUAL_INT(1, ResolveSwordHits(&pc, &player, enemies, 2));
+    TEST_ASSERT_EQUAL_INT(SLIME_HEALTH - 1, enemies[0].health);
+    TEST_ASSERT_EQUAL_INT(SLIME_HEALTH, enemies[1].health);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, enemies[0].knockbackDir.x);  // pushed away
+
+    // Every frame of the same swing overlaps again, but lands only once.
+    for (int i = 0; i < 10; ++i) {
+        UpdatePlayerCombat(&pc, ATTACK_DURATION / 20.0f);
+        TEST_ASSERT_EQUAL_INT(0, ResolveSwordHits(&pc, &player, enemies, 2));
+    }
+    TEST_ASSERT_EQUAL_INT(0, ResolveSwordHits(NULL, &player, enemies, 2));
+}
+
+void test_ResolveContactDamage_HurtsAndPushesAway(void) {
+    PlayerCombat pc;
+    InitPlayerCombat(&pc);
+    Actor player = ActorAtTile(5, 5, DIR_DOWN);
+    Enemy e = SlimeAtTile(5, 5);
+    e.actor.position.x -= 10.0f;  // overlapping, slightly to the left
+    TEST_ASSERT_TRUE(ResolveContactDamage(&pc, &player, &e, 1));
+    TEST_ASSERT_EQUAL_INT(PLAYER_MAX_HEALTH - SLIME_CONTACT_DAMAGE, pc.health);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, pc.knockbackDir.x);  // away from the slime
+    TEST_ASSERT_FALSE(ResolveContactDamage(&pc, &player, &e, 1));  // invulnerable
+}
+
+void test_ResolveContactDamage_IgnoresKnockedBackDefeatedAndDistant(void) {
+    PlayerCombat pc;
+    InitPlayerCombat(&pc);
+    Actor player = ActorAtTile(5, 5, DIR_DOWN);
+    Enemy enemies[3] = { SlimeAtTile(5, 5), SlimeAtTile(5, 5), SlimeAtTile(8, 8) };
+    HitEnemy(&enemies[0], 1, (Vector2){1.0f, 0.0f});  // being knocked back
+    enemies[1].health = 0;                             // defeated
+    TEST_ASSERT_FALSE(ResolveContactDamage(&pc, &player, enemies, 3));
+    TEST_ASSERT_EQUAL_INT(PLAYER_MAX_HEALTH, pc.health);
+    TEST_ASSERT_FALSE(ResolveContactDamage(NULL, &player, enemies, 3));
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -3289,5 +3667,27 @@ int main(void) {
     RUN_TEST(test_MoveActorWithBlockers_NoBlockersMatchesMoveActor);
     RUN_TEST(test_MoveActorWithBlockers_NonFinitePositionHealsNotRestored);
 
+    RUN_TEST(test_LoadTileMap_ParsesEnemiesSection);
+    RUN_TEST(test_LoadTileMap_EnemiesSectionIsOptional);
+    RUN_TEST(test_LoadTileMap_RejectsMalformedEnemies);
+    RUN_TEST(test_LoadTileMap_FailedEnemiesClearsMap);
+    RUN_TEST(test_ShippedMaps_LoadAndSpawnEveryEnemy);
+    RUN_TEST(test_InitPlayerCombat_FullHealthNoTimers);
+    RUN_TEST(test_TryStartAttack_RespectsSwingAndCooldown);
+    RUN_TEST(test_TryStartAttack_NotWhenDefeatedOrNull);
+    RUN_TEST(test_UpdatePlayerCombat_IgnoresBadDeltaTime);
+    RUN_TEST(test_SwordHitbox_ExtendsInFrontOfEachFacing);
+    RUN_TEST(test_KnockbackDirection_SnapsToDominantAxis);
+    RUN_TEST(test_PlayerCombatMovement_KnockbackThenSwingThenInput);
+    RUN_TEST(test_DamagePlayer_InvulnerabilityAndDefeat);
+    RUN_TEST(test_SpawnEnemies_SkipsBadTilesAndCapsCount);
+    RUN_TEST(test_HitEnemy_HurtWindowAndDefeat);
+    RUN_TEST(test_UpdateEnemy_ChasesNearbyPlayerAlongDominantAxis);
+    RUN_TEST(test_UpdateEnemy_IgnoresDistantPlayerAndStaysInBounds);
+    RUN_TEST(test_UpdateEnemy_KnockbackThenRecovers);
+    RUN_TEST(test_UpdateEnemy_DefeatedEnemyDoesNotMove);
+    RUN_TEST(test_ResolveSwordHits_OnlyInFrontAndOncePerSwing);
+    RUN_TEST(test_ResolveContactDamage_HurtsAndPushesAway);
+    RUN_TEST(test_ResolveContactDamage_IgnoresKnockedBackDefeatedAndDistant);
     return UNITY_END();
 }

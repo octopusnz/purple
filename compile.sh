@@ -64,8 +64,8 @@ if [ $# -gt 0 ]; then
         echo "  No arguments: Production build with optimizations"
         echo "  --debug or debug: Debug build with ASAN, UBSan, and Valgrind checks"
         echo "  --test or test: Build and run unit tests"
-        echo "  --fuzz or fuzz: Build and run coverage-guided fuzz testing (60s per target, 14 min total)"
-        echo "  --fuzz-long or fuzz-long: Extended fuzz testing (12 min per target, 168 min total)"
+        echo "  --fuzz or fuzz: Build and run coverage-guided fuzz testing (60s per target, 11 min total)"
+        echo "  --fuzz-long or fuzz-long: Extended fuzz testing (12 min per target, 132 min total)"
         echo "  --clean or clean: Remove all binaries and object files"
         exit 1
     fi
@@ -151,7 +151,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-asan ---"
-        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o build/main-asan \
+        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o build/main-asan \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -162,7 +162,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-ubsan ---"
-        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o build/main-ubsan \
+        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o build/main-ubsan \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -173,7 +173,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-valgrind ---"
-        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o build/main-valgrind \
+        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o build/main-valgrind \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -216,7 +216,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Started: $(date)"
         echo ""
         echo "--- Building main-clang ---"
-        clang main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o build/main-clang \
+        clang main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o build/main-clang \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 -std=c99 -pipe \
             -lraylib -lm -lpthread -ldl -lrt -lX11 2>&1
@@ -235,13 +235,13 @@ if [ "$DEBUG_MODE" = true ]; then
 elif [ "$TEST_MODE" = true ]; then
     # Test build
     echo "Compiling tests..."
-    gcc resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c \
+    gcc resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c \
         /usr/local/include/unity/unity.c test/test.c \
         -o build/test_runner -Wall -Wextra -Wpedantic -std=c99 -pipe -I. \
         -lraylib -lm -lpthread -ldl -lrt -lX11
 elif [ "$FUZZ_MODE" = false ] && [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ]; then
     # Production build with size optimizations
-    gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o build/main \
+    gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o build/main \
         -Wall -Wextra -Wpedantic -std=c99 -Os -s -flto=auto -pipe \
         -ffunction-sections -fdata-sections -fomit-frame-pointer \
         -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -265,7 +265,7 @@ if [ "$DEBUG_MODE" = true ]; then
             --verbose --force --suppress=missingIncludeSystem \
             --suppress=staticFunction:resource.c --std=c99 \
             --checkers-report="$CHECKERS_REPORT" \
-            main.c leaderboard.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c 2>&1 || true
+            main.c leaderboard.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c 2>&1 || true
         echo ""
         echo "=== Checkers Report ==="
         cat "$CHECKERS_REPORT"
@@ -290,7 +290,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Clang-Tidy Version: $(clang-tidy --version 2>&1 | grep -i 'version' | head -1)"
         echo "Started: $(date)"
         echo ""
-        clang-tidy main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -- \
+        clang-tidy main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -- \
             -std=c99 -I. -I/usr/include 2>&1 || true
         echo ""
         echo "Completed: $(date)"
@@ -313,7 +313,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Started: $(date)"
         echo ""
         scan-build -o build/scan-build-results gcc main.c \
-            resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o /dev/null -std=c99 \
+            resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o /dev/null -std=c99 \
             -lraylib -lm -lpthread -ldl -lrt -lX11 2>&1 || true
         echo ""
         echo "Completed: $(date)"
@@ -472,7 +472,7 @@ elif [ "$FUZZ_MODE" = true ]; then
     fi
 
     # Start the progress indicator (prints one line per new target)
-    fuzz_progress "$FUZZ_LOG" 10 &
+    fuzz_progress "$FUZZ_LOG" 11 &
     FUZZ_PROGRESS_PID=$!
 
     {
@@ -524,6 +524,12 @@ elif [ "$FUZZ_MODE" = true ]; then
         echo ""
         echo "--- Building fuzz_actor_animation target ---"
         clang tilemap.c actor.c fileio.c fuzz/fuzz_actor_animation.c -o build/fuzz_actor_animation \
+            -fsanitize=fuzzer,address,undefined \
+            -fsanitize-coverage=inline-8bit-counters,indirect-calls \
+            -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
+        echo ""
+        echo "--- Building fuzz_combat target ---"
+        clang combat.c game.c tilemap.c actor.c fileio.c fuzz/fuzz_combat.c -o build/fuzz_combat \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
@@ -604,6 +610,14 @@ elif [ "$FUZZ_MODE" = true ]; then
         timeout $FUZZ_TIMEOUT ./build/fuzz_actor_animation \
             -max_len=64 \
             -artifact_prefix=build/fuzz_artifacts/actor_anim_ \
+            -use_value_profile=1 \
+            -timeout=2 \
+            fuzz/corpus/ 2>&1 || true
+        echo ""
+        echo "--- Running combat fuzzer ($FUZZ_DESC) ---"
+        timeout $FUZZ_TIMEOUT ./build/fuzz_combat \
+            -max_len=2048 \
+            -artifact_prefix=build/fuzz_artifacts/combat_ \
             -use_value_profile=1 \
             -timeout=2 \
             fuzz/corpus/ 2>&1 || true

@@ -125,6 +125,32 @@ static int ParseItemLine(char *line, Item *item)
 }
 
 // Read a section's entry-count line as a whole int in [0, max].
+static int ParseEnemyLine(char *line, EnemySpawn *enemy)
+{
+    char *f[3];
+    EnemySpawn e;
+    if (!SplitFields(line, ',', f, 3)) return 0;
+    if (!ParseNonNegative(f[0], &e.tileX) || !ParseNonNegative(f[1], &e.tileY)) return 0;
+    if (strcmp(f[2], "slime") == 0) {
+        e.type = ENEMY_SLIME;
+    } else {
+        return 0;
+    }
+    *enemy = e;
+    return 1;
+}
+
+// Like ReadLine, but skips empty lines. Used only at the end of the file,
+// where trailing blank lines are harmless.
+static int ReadLineSkippingBlank(FILE *fp, char *line, size_t size)
+{
+    int result;
+    do {
+        result = ReadLine(fp, line, size);
+    } while (result == READLINE_OK && line[0] == '\0');
+    return result;
+}
+
 static int ReadCount(FILE *fp, char *line, size_t size, int max, int *out)
 {
     int count = 0;
@@ -272,12 +298,44 @@ int LoadTileMap(TileMap *map, const char *path)
         map->items[i] = item;
     }
 
+    // Optional ENEMIES section: maps written before combat existed simply
+    // end after ITEMS.
+    int enemyCount = 0;
+    int result = ReadLineSkippingBlank(fp, line, sizeof(line));
+    if (result == READLINE_OK) {
+        if (strcmp(line, "ENEMIES") != 0 ||
+            !ReadCount(fp, line, sizeof(line), TILEMAP_MAX_ENEMIES, &enemyCount)) {
+            fclose(fp);
+            ClearMap(map);
+            return 0;
+        }
+        for (int i = 0; i < enemyCount; ++i) {
+            EnemySpawn enemy;
+            if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
+                !ParseEnemyLine(line, &enemy) ||
+                enemy.tileX >= width || enemy.tileY >= height) {
+                fclose(fp);
+                ClearMap(map);
+                return 0;
+            }
+            map->enemies[i] = enemy;
+        }
+        result = ReadLineSkippingBlank(fp, line, sizeof(line));
+    }
+    // Nothing but blank lines may follow the last section.
+    if (result != READLINE_EOF) {
+        fclose(fp);
+        ClearMap(map);
+        return 0;
+    }
+
     fclose(fp);
     map->width = width;
     map->height = height;
     map->warpCount = warpCount;
     map->npcCount = npcCount;
     map->itemCount = itemCount;
+    map->enemyCount = enemyCount;
     return 1;
 }
 

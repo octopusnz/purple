@@ -5,7 +5,8 @@
     SPDX-License-Identifier: MIT
     File: tilemap.h
     Description: Tile map parsing, tile/box collision queries, warp (room
-                 transition) triggers, NPC placement, and item placement
+                 transition) triggers, NPC placement, item placement, and enemy
+                 spawn placement
 ========================================================================= */
 
 #ifndef TILEMAP_H
@@ -18,6 +19,7 @@
 #define TILEMAP_MAX_WARPS 16
 #define TILEMAP_MAX_NPCS 8
 #define TILEMAP_MAX_ITEMS 8
+#define TILEMAP_MAX_ENEMIES 16
 #define TILEMAP_MAX_PATH_LEN 64
 #define TILEMAP_MAX_ITEM_NAME_LEN 32
 
@@ -38,6 +40,17 @@ typedef struct {
     char name[TILEMAP_MAX_ITEM_NAME_LEN];  // display name, e.g. "Rusty Key"
 } Item;
 
+// Enemy kinds a map can place. Spelled in map files by name (see
+// LoadTileMap), so new kinds don't renumber existing maps.
+typedef enum {
+    ENEMY_SLIME
+} EnemyType;
+
+typedef struct {
+    int tileX, tileY;                      // spawn tile coords in *this* map
+    EnemyType type;
+} EnemySpawn;
+
 typedef struct {
     int width;   // 0 when unloaded/invalid
     int height;  // 0 when unloaded/invalid
@@ -49,6 +62,8 @@ typedef struct {
     Npc npcs[TILEMAP_MAX_NPCS];
     int itemCount;
     Item items[TILEMAP_MAX_ITEMS];
+    int enemyCount;
+    EnemySpawn enemies[TILEMAP_MAX_ENEMIES];
 } TileMap;
 
 // Parse a map from a text file at path into *map. Returns 1 on success.
@@ -61,6 +76,11 @@ typedef struct {
 // rejected, and string fields that don't fit (destMap, dialogueFile, item
 // name) are rejected rather than truncated. destMap and item names may not
 // contain ';', since both are written into the save file.
+// After ITEMS, an optional ENEMIES section ("ENEMIES", a count, then one
+// "tileX,tileY,type" line each, type currently only "slime") may follow;
+// maps that end after ITEMS have no enemies. Blank lines at the end are
+// ignored, but any other trailing text (e.g. a misspelled marker) fails the
+// load rather than silently dropping a room's enemies.
 int LoadTileMap(TileMap *map, const char *path);
 
 // True if tile (tx,ty) is solid. Out-of-bounds coordinates are solid (a

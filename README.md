@@ -4,8 +4,8 @@ A 2D top-down action-adventure game in C using Raylib. **In active development**
 started as a Pong clone and is being pivoted into an adventure game (tile-based maps,
 free player movement, a scrolling camera, room transitions, NPCs with dialogue, items
 with a save file), reusing its raylib setup and its heavy test/fuzz/static-analysis
-discipline. Currently: walk around a room, talk to an NPC, collect an item, and move
-between two connected rooms, with progress saved automatically — no combat yet.
+discipline. Currently: walk around a room, fight slimes with a sword, talk to an NPC,
+collect an item, and move between two connected rooms, with progress saved automatically.
 
 ## Requirements
 
@@ -53,8 +53,8 @@ Compiles and runs the unit test suite using Unity framework.
 ### Fuzz Testing
 
 ```bash
-./compile.sh --fuzz       # Quick run: 60s per target (5 min total)
-./compile.sh --fuzz-long  # Extended run: 12 min per target (60 min total)
+./compile.sh --fuzz       # Quick run: 60s per target (11 min total)
+./compile.sh --fuzz-long  # Extended run: 12 min per target (132 min total)
 ```
 
 Runs coverage-guided fuzz testing on all game components using libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer.
@@ -83,6 +83,7 @@ After building, run the game:
 ## Controls
 
 - **Arrow Up/Down/Left/Right**: Move the player (one axis at a time, classic no-diagonal movement)
+- **Space**: Swing your sword at whatever is in front of you
 - **Enter**: Interact with an NPC you're facing, and advance/close dialogue
 
 ## Gameplay
@@ -98,7 +99,23 @@ After building, run the game:
   pickup, and the item count shows in the top-left corner
 - Progress (current room, spawn point, and collected items) is saved automatically after
   every pickup and every room transition, and resumed automatically on next launch
-- No combat yet — that's planned next
+
+### Combat
+
+- Press Space to swing your sword. It hits anything just in front of you, and you stand
+  still for the swing and a short cooldown after it
+- Slimes wander, chase you once you're within 5 tiles, and hurt you on contact. Two sword
+  hits defeat one; each hit knocks it back
+- You have 6 health, shown as pips under the item count. Getting hit costs 1, knocks you
+  back, and makes you invulnerable (flashing) for a second
+- At 0 health you're defeated: after the message you respawn at the room's entry point
+  with full health, and the room's slimes reset
+- Slimes also come back whenever you re-enter a room. Health isn't saved: every launch
+  starts at full health
+- Combat numbers (damage, speeds, timings, chase range) are constants at the top of
+  `combat.h`
+- Each map places its enemies in an optional `ENEMIES` section at the end of the file, one
+  `tileX,tileY,slime` line per enemy after a count (see `tilemap.h`)
 
 ## Project Structure
 
@@ -107,10 +124,12 @@ purple/
 ├── main.c                   # Game loop and rendering
 ├── game.c/h                 # Window-independent game rules (spawn placement, camera
 │                             # clamping, facing/tile helpers, warp triggering, NPC blocking)
+├── combat.c/h               # Window-independent combat rules (health, sword, knockback,
+│                             # invulnerability, enemy AI)
 ├── fileio.c/h               # Shared text-file helpers: line reading, strict int/field
 │                             # parsing, data directory, atomic (crash-safe) file writes
 ├── actor.c/h                # Actor movement and tile collision resolution
-├── tilemap.c/h              # Tile map parsing, tile/box collision, warp/NPC/item queries
+├── tilemap.c/h              # Tile map parsing, tile/box collision, warp/NPC/item/enemy data
 ├── dialogue.c/h             # Dialogue script parsing
 ├── savegame.c/h             # Save-game persistence (room, spawn tile, collected items)
 ├── leaderboard.c/h          # Leaderboard persistence and sorting (dormant: not
@@ -124,7 +143,8 @@ purple/
 │   ├── corpus/              # Fuzzing corpus, kept between runs (local only, git-ignored)
 │   ├── fuzz_actor_move.c          # Actor movement/collision fuzzer
 │   ├── fuzz_actor_animation.c     # Actor walk-cycle animation fuzzer
-│   ├── fuzz_tilemap_parse.c       # Tile map file parser fuzzer (incl. WARPS/NPCS)
+│   ├── fuzz_combat.c              # Combat rules fuzzer (frames of play)
+│   ├── fuzz_tilemap_parse.c       # Tile map file parser fuzzer (all sections)
 │   ├── fuzz_dialogue_parse.c      # Dialogue script parser fuzzer
 │   ├── fuzz_savegame_load.c       # Save-game file parser fuzzer
 │   ├── fuzz_leaderboard.c         # Leaderboard sorting fuzzer
@@ -145,7 +165,7 @@ purple/
 ├── build/                   # Compiled binaries and artifacts
 │   ├── main                 # Production binary
 │   ├── test_runner          # Test suite binary
-│   ├── fuzz_*               # Fuzzing binaries (10 targets)
+│   ├── fuzz_*               # Fuzzing binaries (11 targets)
 │   └── fuzz_artifacts/      # Failing fuzz inputs from the latest run (older
 │                             # runs' inputs in previous/)
 └── logs/                    # Debug analysis logs (ASAN, UBSan, Valgrind, etc.)
@@ -155,11 +175,13 @@ purple/
 
 ### Unit Tests
 
-The project includes 234 unit tests covering:
+The project includes 256 unit tests covering:
 
 - Actor movement, tile collision resolution, and walk-cycle animation
-- Tile map parsing, including the `WARPS` (room transition), `NPCS`, and `ITEMS` sections
-  (valid and malformed input)
+- Combat: sword timing and reach, damage and invulnerability, knockback, enemy chasing and
+  wandering, and that every enemy in the shipped rooms can spawn
+- Tile map parsing, including the `WARPS` (room transition), `NPCS`, `ITEMS`, and optional
+  `ENEMIES` sections (valid and malformed input)
 - Dialogue script parsing (valid and malformed input)
 - Save-game persistence (valid and malformed input)
 - Shared file helpers (line reading, strict number/field parsing, atomic writes)
@@ -175,18 +197,20 @@ Run tests with:
 
 ### Fuzz Test
 
-Ten libFuzzer targets provide coverage-guided testing:
+Eleven libFuzzer targets provide coverage-guided testing:
 
 1. **fuzz_actor_move**: Tests actor movement/collision resolution against a tile map
 2. **fuzz_actor_animation**: Tests the walk-cycle animation state machine
-3. **fuzz_tilemap_parse**: Tests the tile map file parser (including the `WARPS`, `NPCS`,
-   and `ITEMS` sections) against malformed input
-4. **fuzz_dialogue_parse**: Tests the dialogue script parser against malformed input
-5. **fuzz_savegame_load**: Tests the save-game file parser against malformed input
-6. **fuzz_leaderboard**: Tests entry sorting, max capacity, and edge cases
-7. **fuzz_leaderboard_load** / **fuzz_leaderboard_save**: Test the leaderboard file format
-8. **fuzz_initials_roundtrip**: Tests leaderboard initials round-tripping
-9. **fuzz_resource_path**: Tests resource path discovery
+3. **fuzz_combat**: Plays fuzzer-chosen frames (movement, attacks, odd frame times)
+   against enemies and checks health, timers, knockback, and that nothing ends up in a wall
+4. **fuzz_tilemap_parse**: Tests the tile map file parser (including the `WARPS`, `NPCS`,
+   `ITEMS`, and `ENEMIES` sections) against malformed input
+5. **fuzz_dialogue_parse**: Tests the dialogue script parser against malformed input
+6. **fuzz_savegame_load**: Tests the save-game file parser against malformed input
+7. **fuzz_leaderboard**: Tests entry sorting, max capacity, and edge cases
+8. **fuzz_leaderboard_load** / **fuzz_leaderboard_save**: Test the leaderboard file format
+9. **fuzz_initials_roundtrip**: Tests leaderboard initials round-tripping
+10. **fuzz_resource_path**: Tests resource path discovery
 
 All fuzzers use AddressSanitizer and UndefinedBehaviorSanitizer for memory safety validation.
 
