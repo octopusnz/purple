@@ -15,10 +15,43 @@ IFS=$' \t\n'
 
 # Enable alias expansion in non-interactive shell
 shopt -s expand_aliases
-alias gcc="$(command -v gcc-15 2>/dev/null || command -v gcc-14 2>/dev/null || command -v gcc-13 2>/dev/null || command -v gcc 2>/dev/null || echo "gcc")"
+# Prefer the newest versioned Homebrew GCC (gcc-NN) on PATH, so a new major
+# release is picked up without editing this list; /usr/bin/gcc is Apple clang.
+find_gnu_gcc() {
+    local v
+    for v in $(seq 30 -1 10); do
+        if command -v "gcc-$v" >/dev/null 2>&1; then
+            command -v "gcc-$v"
+            return
+        fi
+    done
+    command -v gcc 2>/dev/null || echo "gcc"
+}
+alias gcc="$(find_gnu_gcc)"
 alias clang="$(command -v clang 2>/dev/null || echo "clang")"
-alias clang-tidy="$(command -v clang-tidy 2>/dev/null || echo "clang-tidy")"
-alias scan-build="$(command -v scan-build 2>/dev/null || echo "scan-build")"
+# Homebrew's LLVM keeps clang-tidy/scan-build out of PATH (it's keg-only), so
+# fall back to its bin directory when they aren't found on PATH.
+HOMEBREW_LLVM_BIN="/opt/homebrew/opt/llvm/bin"
+find_llvm_tool() {
+    if command -v "$1" >/dev/null 2>&1; then
+        command -v "$1"
+    elif [ -x "$HOMEBREW_LLVM_BIN/$1" ]; then
+        echo "$HOMEBREW_LLVM_BIN/$1"
+    fi
+}
+CLANG_TIDY_BIN="$(find_llvm_tool clang-tidy)"
+SCAN_BUILD_BIN="$(find_llvm_tool scan-build)"
+
+# True if a controlling terminal is available for the live fuzz progress
+# line. Without one (CI, IDE agents, nohup), writes to /dev/tty fail and,
+# under `set -e`, would abort the script before it reports results.
+HAVE_TTY=false
+if { : >/dev/tty; } 2>/dev/null; then HAVE_TTY=true; fi
+
+# Report (instead of silently "passing") an analysis tool that isn't installed.
+skip_tool() {
+    echo "  Skipping $1: not installed ($2)"
+}
 
 # Warn if 'gcc' resolved to Apple clang (macOS ships /usr/bin/gcc as a clang alias)
 if gcc --version 2>&1 | grep -q "Apple clang"; then
@@ -48,7 +81,7 @@ cleanup() {
     if [ -n "${FUZZ_PROGRESS_PID}" ]; then
         kill "${FUZZ_PROGRESS_PID}" 2>/dev/null || true
         wait "${FUZZ_PROGRESS_PID}" 2>/dev/null || true
-        printf '\r%-80s\r' '' >/dev/tty 2>/dev/null || true
+        if [ "$HAVE_TTY" = true ]; then printf '\r%-80s\r' '' >/dev/tty; fi
     fi
 }
 trap cleanup EXIT INT TERM
@@ -177,8 +210,10 @@ fuzz_progress() {
             eta_str="~${remaining}s remaining"
         fi
 
-        printf '\r  [%s] %-52s %ds elapsed, %s' \
-            "$spin" "$label" "$elapsed" "$eta_str" >/dev/tty
+        if [ "$HAVE_TTY" = true ]; then
+            printf '\r  [%s] %-52s %ds elapsed, %s' \
+                "$spin" "$label" "$elapsed" "$eta_str" >/dev/tty
+        fi
         sleep 1
     done
 }
@@ -273,7 +308,7 @@ elif [ "$TEST_MODE" = true ]; then
 elif [ "$FUZZ_MODE" = false ] && [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ]; then
     # Production build with size optimizations
     gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o build/main \
-        -Wall -Wextra -Wpedantic -std=c99 -Os -s -flto \
+        -Wall -Wextra -Wpedantic -std=c99 -Os -flto \
         -ffunction-sections -fdata-sections -fomit-frame-pointer \
         -fno-asynchronous-unwind-tables -fno-unwind-tables \
         -Wl,-dead_strip \
@@ -287,6 +322,9 @@ fi
 # Run debug checks only in debug mode
 if [ "$DEBUG_MODE" = true ]; then
     echo "Running cppcheck static analysis..."
+    if ! command -v cppcheck >/dev/null 2>&1; then
+        skip_tool cppcheck "brew install cppcheck"
+    else
     CPPCHECK_LOG="logs/cppcheck_$(date +%Y-%m-%d_%H-%M-%S).log"
     CHECKERS_REPORT=$(mktemp)
     {
@@ -315,16 +353,22 @@ if [ "$DEBUG_MODE" = true ]; then
             rm "$file"
         done
     fi
+    fi
     
     echo "Running clang-tidy static analysis..."
+    if [ -z "$CLANG_TIDY_BIN" ]; then
+        skip_tool clang-tidy "brew install llvm"
+    else
     CLANGTIDY_LOG="logs/clang-tidy_$(date +%Y-%m-%d_%H-%M-%S).log"
     {
         echo "=== Clang-Tidy Static Analysis ==="
-        echo "Clang-Tidy Version: $(clang-tidy --version 2>&1 | grep -i 'version' | head -1)"
+        echo "Clang-Tidy Version: $("$CLANG_TIDY_BIN" --version 2>&1 | grep -i 'version' | head -1)"
         echo "Started: $(date)"
         echo ""
-        clang-tidy main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -- \
-            -std=c99 -I. -I/usr/include 2>&1 || true
+        # Homebrew's clang-tidy doesn't know the macOS SDK or Homebrew's
+        # include dir on its own, so pass both (raylib lives under the latter).
+        "$CLANG_TIDY_BIN" main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -- \
+            -std=c99 -I. -I/opt/homebrew/include -isysroot "$(xcrun --show-sdk-path)" 2>&1 || true
         echo ""
         echo "Completed: $(date)"
     } > "$CLANGTIDY_LOG"
@@ -337,15 +381,19 @@ if [ "$DEBUG_MODE" = true ]; then
             rm "$file"
         done
     fi
+    fi
     
     echo "Running scan-build static analysis..."
+    if [ -z "$SCAN_BUILD_BIN" ]; then
+        skip_tool scan-build "brew install llvm"
+    else
     SCANBUILD_LOG="logs/scan-build_$(date +%Y-%m-%d_%H-%M-%S).log"
     {
         echo "=== Scan-Build Static Analysis ==="
         echo "Clang Version: $(clang --version 2>&1 | grep -i 'version' | head -1)"
         echo "Started: $(date)"
         echo ""
-        scan-build -o build/scan-build-results gcc main.c \
+        "$SCAN_BUILD_BIN" -o build/scan-build-results clang main.c \
             resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o /dev/null -std=c99 \
             -lraylib -lm \
             -framework CoreVideo -framework IOKit -framework Cocoa \
@@ -362,6 +410,7 @@ if [ "$DEBUG_MODE" = true ]; then
             rm "$file"
         done
     fi
+    fi
     
     echo "Running AddressSanitizer check..."
     ASAN_LOG="logs/asan_$(date +%Y-%m-%d_%H-%M-%S).log"
@@ -377,7 +426,10 @@ if [ "$DEBUG_MODE" = true ]; then
     } > "$ASAN_LOG" 2>&1
     
     # Add status summary
-    if grep -q "ERROR: AddressSanitizer" "$ASAN_LOG"; then
+    if [ ! -x build/main-asan ]; then
+        echo "Status: NOT RUN - build/main-asan failed to build (see $GCC_LOG)" >> "$ASAN_LOG"
+        echo "  AddressSanitizer: NOT RUN (build failed, see $GCC_LOG)"
+    elif grep -q "ERROR: AddressSanitizer" "$ASAN_LOG"; then
         echo "Status: MEMORY ERRORS DETECTED" >> "$ASAN_LOG"
     else
         echo "Status: No memory errors detected" >> "$ASAN_LOG"
@@ -407,7 +459,10 @@ if [ "$DEBUG_MODE" = true ]; then
     } > "$UBSAN_LOG" 2>&1
 
     # Add status summary
-    if grep -q "runtime error:" "$UBSAN_LOG"; then
+    if [ ! -x build/main-ubsan ]; then
+        echo "Status: NOT RUN - build/main-ubsan failed to build (see $GCC_LOG)" >> "$UBSAN_LOG"
+        echo "  UBSan: NOT RUN (build failed, see $GCC_LOG)"
+    elif grep -q "runtime error:" "$UBSAN_LOG"; then
         echo "Status: UNDEFINED BEHAVIOR DETECTED" >> "$UBSAN_LOG"
     else
         echo "Status: No undefined behavior detected" >> "$UBSAN_LOG"
@@ -424,6 +479,11 @@ if [ "$DEBUG_MODE" = true ]; then
     fi
     
     echo "Checking with Valgrind for memory issues..."
+    if ! command -v valgrind >/dev/null 2>&1; then
+        # Valgrind has no Apple Silicon support; the ASan run above covers
+        # the same leak/memory-error checks there.
+        skip_tool valgrind "unsupported on Apple Silicon; ASan covers memory errors"
+    else
     VALGRIND_LOG="logs/valgrind_$(date +%Y-%m-%d_%H-%M-%S).log"
     {
         echo "=== Valgrind Memory Analysis ==="
@@ -451,6 +511,7 @@ if [ "$DEBUG_MODE" = true ]; then
         ls -t logs/valgrind_*.log | sed -n '3,$p' | while read -r file; do
             rm "$file"
         done
+    fi
     fi
     TOTAL_END_TIME=$(epoch_ms)
     TOTAL_ELAPSED_MS=$((TOTAL_END_TIME - BUILD_START_TIME))
@@ -668,7 +729,8 @@ elif [ "$FUZZ_MODE" = true ]; then
     # Stop the progress indicator and clear its line
     kill "$FUZZ_PROGRESS_PID" 2>/dev/null || true
     wait "$FUZZ_PROGRESS_PID" 2>/dev/null || true
-    printf '\r%-80s\r' '' >/dev/tty
+    FUZZ_PROGRESS_PID=""
+    if [ "$HAVE_TTY" = true ]; then printf '\r%-80s\r' '' >/dev/tty; fi
     echo "Fuzzing complete."
     
     # Clean up old fuzz log files (keep only 2 most recent)
