@@ -144,5 +144,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (strlen(map.items[i].name) >= TILEMAP_MAX_ITEM_NAME_LEN) __builtin_trap();
     }
 
+    /* ----- Invariant 8: strings that end up in the save file (warp
+     * destMaps become its mapPath; item names are saved verbatim) are
+     * non-empty and free of the save format's ';' delimiter ----- */
+    for (int i = 0; i < map.warpCount; ++i) {
+        if (map.warps[i].destMap[0] == '\0' || strchr(map.warps[i].destMap, ';')) __builtin_trap();
+    }
+    for (int i = 0; i < map.itemCount; ++i) {
+        if (map.items[i].name[0] == '\0' || strchr(map.items[i].name, ';')) __builtin_trap();
+    }
+
     return 0;
 }

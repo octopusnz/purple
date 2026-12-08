@@ -8,46 +8,11 @@
 ========================================================================= */
 
 #include "leaderboard.h"
+#include "fileio.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include <math.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-
-static const char *GetLeaderboardDir(void)
-{
-    static char dir[512];
-    const char *home = getenv("HOME");
-    if (home && home[0] != '\0') {
-        snprintf(dir, sizeof(dir), "%s/.purple", home);
-    } else {
-        // Fallback to current directory
-        snprintf(dir, sizeof(dir), ".");
-    }
-    return dir;
-}
-
-static const char *GetLeaderboardPath(void)
-{
-    static char path[512];
-    const char *dir = GetLeaderboardDir();
-    if (strcmp(dir, ".") == 0) {
-        snprintf(path, sizeof(path), "leaderboard.txt");
-    } else {
-        snprintf(path, sizeof(path), "%s/leaderboard.txt", dir);
-    }
-    return path;
-}
-
-static void EnsureDirExists(void)
-{
-    const char *dir = GetLeaderboardDir();
-    struct stat st;
-    if (stat(dir, &st) == 0 && S_ISDIR(st.st_mode)) return;
-    // Try to create; ignore errors
-    (void)mkdir(dir, 0700);
-}
 
 static int CompareEntries(const void *a, const void *b)
 {
@@ -62,7 +27,8 @@ void LoadLeaderboard(Leaderboard *lb)
 {
     if (!lb) return;
     lb->count = 0;
-    const char *path = GetLeaderboardPath();
+    char path[512];
+    GetDataFilePath(path, sizeof(path), "leaderboard.txt");
     FILE *fp = fopen(path, "r");
     if (!fp) return;
 
@@ -103,16 +69,19 @@ void LoadLeaderboard(Leaderboard *lb)
 void SaveLeaderboard(const Leaderboard *lb)
 {
     if (!lb) return;
-    EnsureDirExists();
-    const char *path = GetLeaderboardPath();
-    FILE *fp = fopen(path, "w");
+    EnsureDataDirExists();
+    char path[512];
+    char tmpPath[520];
+    GetDataFilePath(path, sizeof(path), "leaderboard.txt");
+    // Atomic replace: a crash mid-write keeps the previous leaderboard.
+    FILE *fp = BeginAtomicWrite(path, tmpPath, sizeof(tmpPath));
     if (!fp) return;
 
     for (size_t i = 0; i < lb->count; ++i) {
         const LeaderboardEntry *e = &lb->entries[i];
         fprintf(fp, "%0.3f;%c;%s\n", (double)e->seconds, e->winner, e->initials);
     }
-    fclose(fp);
+    (void)CommitAtomicWrite(fp, tmpPath, path);
 }
 
 static void UppercaseInitials(char *dst3, const char *src)

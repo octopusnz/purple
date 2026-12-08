@@ -9,6 +9,7 @@
 ========================================================================= */
 
 #include "tilemap.h"
+#include "fileio.h"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -21,16 +22,6 @@ static void ClearMap(TileMap *map)
     memset(map, 0, sizeof(*map));
 }
 
-// Strip a trailing \n and/or \r. Returns the trimmed length.
-static size_t TrimLine(char *line)
-{
-    size_t len = strlen(line);
-    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
-        line[--len] = '\0';
-    }
-    return len;
-}
-
 // Parse exactly `width` comma-separated integers in [0, maxValue] from line
 // into out[0..width-1]. Rejects missing fields, non-numeric fields,
 // out-of-range values, and any trailing garbage after the last field
@@ -39,9 +30,14 @@ static int ParseRow(const char *line, int width, unsigned char *out, long maxVal
 {
     const char *p = line;
     for (int i = 0; i < width; ++i) {
+        // strtol alone would also accept a leading '+' or newline; require
+        // an optional '-' then a digit (after spaces/tabs) like ParseWholeInt.
+        while (*p == ' ' || *p == '\t') ++p;
+        const char *digits = (*p == '-') ? p + 1 : p;
+        if (*digits < '0' || *digits > '9') return 0;
+
         char *endptr = NULL;
         long value = strtol(p, &endptr, 10);
-        if (endptr == p) return 0;
         if (value < 0 || value > maxValue) return 0;
         out[i] = (unsigned char)value;
         p = endptr;
@@ -57,81 +53,85 @@ static int ParseRow(const char *line, int width, unsigned char *out, long maxVal
     return 1;
 }
 
+// Parse a non-negative coordinate/id field.
+static int ParseNonNegative(const char *field, int *out)
+{
+    int value = 0;
+    if (!ParseWholeInt(field, &value) || value < 0) return 0;
+    *out = value;
+    return 1;
+}
+
+// String fields written into the save file (warp destinations become the
+// save's mapPath; item names are saved verbatim) must not contain the save
+// format's ';' delimiter, or they'd be cut short on the next load.
+static int IsSaveSafe(const char *s)
+{
+    return strchr(s, ';') == NULL;
+}
+
 // Parse "triggerX,triggerY,destMap,destTileX,destTileY" into *warp. Rejects
-// missing/malformed fields, negative coordinates, and an empty destMap.
-// Does not know about map dimensions -- LoadTileMap checks the trigger tile
-// against width/height, the same layering ParseRow uses (value range here,
-// grid bounds in the caller).
-static int ParseWarpLine(const char *line, Warp *warp)
+// a wrong field count, malformed/negative numbers, and an empty, oversized
+// (never silently truncated), or ';'-containing destMap. Does not know
+// about map dimensions -- LoadTileMap checks the trigger tile against
+// width/height, the same layering ParseRow uses (value range here, grid
+// bounds in the caller).
+static int ParseWarpLine(char *line, Warp *warp)
 {
-    int tx, ty, dx, dy;
-    char destMap[TILEMAP_MAX_PATH_LEN];
-    // 63 = TILEMAP_MAX_PATH_LEN - 1, leaving room for the null terminator.
-    int n = sscanf(line, "%d,%d,%63[^,],%d,%d", &tx, &ty, destMap, &dx, &dy);
-    if (n != 5) return 0;
-    if (tx < 0 || ty < 0 || dx < 0 || dy < 0) return 0;
-    if (destMap[0] == '\0') return 0;
-
-    warp->triggerX = tx;
-    warp->triggerY = ty;
-    warp->destTileX = dx;
-    warp->destTileY = dy;
-    snprintf(warp->destMap, sizeof(warp->destMap), "%s", destMap);
+    char *f[5];
+    Warp w;
+    if (!SplitFields(line, ',', f, 5)) return 0;
+    if (!ParseNonNegative(f[0], &w.triggerX) || !ParseNonNegative(f[1], &w.triggerY) ||
+        !ParseNonNegative(f[3], &w.destTileX) || !ParseNonNegative(f[4], &w.destTileY)) {
+        return 0;
+    }
+    if (!CopyBoundedString(w.destMap, sizeof(w.destMap), f[2]) || !IsSaveSafe(w.destMap)) {
+        return 0;
+    }
+    *warp = w;
     return 1;
 }
 
-// Parse "tileX,tileY,dialogueFile" into *npc. Rejects missing/malformed
-// fields, negative coordinates, and an empty dialogueFile. Does not know
-// about map dimensions -- LoadTileMap checks the tile against width/height,
-// the same layering ParseWarpLine uses for its trigger tile.
-static int ParseNpcLine(const char *line, Npc *npc)
+// Parse "tileX,tileY,dialogueFile" into *npc. Rejects a wrong field count,
+// malformed/negative coordinates, and an empty or oversized dialogueFile.
+// Grid bounds are checked by LoadTileMap, as for warps.
+static int ParseNpcLine(char *line, Npc *npc)
 {
-    int tx, ty;
-    char dialogueFile[TILEMAP_MAX_PATH_LEN];
-    // 63 = TILEMAP_MAX_PATH_LEN - 1, leaving room for the null terminator.
-    int n = sscanf(line, "%d,%d,%63[^,]", &tx, &ty, dialogueFile);
-    if (n != 3) return 0;
-    if (tx < 0 || ty < 0) return 0;
-    if (dialogueFile[0] == '\0') return 0;
-
-    npc->tileX = tx;
-    npc->tileY = ty;
-    snprintf(npc->dialogueFile, sizeof(npc->dialogueFile), "%s", dialogueFile);
+    char *f[3];
+    Npc n;
+    if (!SplitFields(line, ',', f, 3)) return 0;
+    if (!ParseNonNegative(f[0], &n.tileX) || !ParseNonNegative(f[1], &n.tileY)) return 0;
+    if (!CopyBoundedString(n.dialogueFile, sizeof(n.dialogueFile), f[2])) return 0;
+    *npc = n;
     return 1;
 }
 
-// Parse "tileX,tileY,itemId,itemName" into *item. Rejects missing/malformed
-// fields, negative coordinates/itemId, and an empty itemName. Does not know
-// about map dimensions -- LoadTileMap checks the tile against width/height,
-// the same layering ParseWarpLine/ParseNpcLine use for their own tiles.
-static int ParseItemLine(const char *line, Item *item)
+// Parse "tileX,tileY,itemId,itemName" into *item. Rejects a wrong field
+// count, malformed/negative numbers, and an empty, oversized (never
+// silently truncated), or ';'-containing name. Grid bounds are checked by
+// LoadTileMap, as for warps.
+static int ParseItemLine(char *line, Item *item)
 {
-    int tx, ty, id;
-    char name[TILEMAP_MAX_ITEM_NAME_LEN];
-    // 31 = TILEMAP_MAX_ITEM_NAME_LEN - 1, leaving room for the null terminator.
-    int n = sscanf(line, "%d,%d,%d,%31[^,]", &tx, &ty, &id, name);
-    if (n != 4) return 0;
-    if (tx < 0 || ty < 0 || id < 0) return 0;
-    if (name[0] == '\0') return 0;
-
-    item->tileX = tx;
-    item->tileY = ty;
-    item->itemId = id;
-    snprintf(item->name, sizeof(item->name), "%s", name);
+    char *f[4];
+    Item it;
+    if (!SplitFields(line, ',', f, 4)) return 0;
+    if (!ParseNonNegative(f[0], &it.tileX) || !ParseNonNegative(f[1], &it.tileY) ||
+        !ParseNonNegative(f[2], &it.itemId)) {
+        return 0;
+    }
+    if (!CopyBoundedString(it.name, sizeof(it.name), f[3]) || !IsSaveSafe(it.name)) return 0;
+    *item = it;
     return 1;
 }
 
-static int ReadLine(FILE *fp, char *line, size_t size)
+// Read a section's entry-count line as a whole int in [0, max].
+static int ReadCount(FILE *fp, char *line, size_t size, int max, int *out)
 {
-    if (!fgets(line, (int)size, fp)) return 0;
-    TrimLine(line);
+    int count = 0;
+    if (ReadLine(fp, line, size) != READLINE_OK) return 0;
+    if (!ParseWholeInt(line, &count) || count < 0 || count > max) return 0;
+    *out = count;
     return 1;
-}
-
-static int ReadMarker(FILE *fp, char *line, size_t size, const char *marker)
-{
-    if (!ReadLine(fp, line, size)) return 0;
-    return strcmp(line, marker) == 0;
 }
 
 int LoadTileMap(TileMap *map, const char *path)
@@ -147,13 +147,15 @@ int LoadTileMap(TileMap *map, const char *path)
     int width = 0;
     int height = 0;
 
-    if (!ReadLine(fp, line, sizeof(line)) || sscanf(line, "WIDTH %d", &width) != 1 ||
+    if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
+        !ParseKeyedInt(line, "WIDTH", &width) ||
         width <= 0 || width > TILEMAP_MAX_WIDTH) {
         fclose(fp);
         return 0;
     }
 
-    if (!ReadLine(fp, line, sizeof(line)) || sscanf(line, "HEIGHT %d", &height) != 1 ||
+    if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
+        !ParseKeyedInt(line, "HEIGHT", &height) ||
         height <= 0 || height > TILEMAP_MAX_HEIGHT) {
         fclose(fp);
         return 0;
@@ -164,7 +166,7 @@ int LoadTileMap(TileMap *map, const char *path)
         return 0;
     }
     for (int row = 0; row < height; ++row) {
-        if (!ReadLine(fp, line, sizeof(line)) ||
+        if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
             !ParseRow(line, width, map->tiles[row], 255)) {
             fclose(fp);
             ClearMap(map);
@@ -178,7 +180,7 @@ int LoadTileMap(TileMap *map, const char *path)
         return 0;
     }
     for (int row = 0; row < height; ++row) {
-        if (!ReadLine(fp, line, sizeof(line)) ||
+        if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
             !ParseRow(line, width, map->collision[row], 1)) {
             fclose(fp);
             ClearMap(map);
@@ -192,15 +194,14 @@ int LoadTileMap(TileMap *map, const char *path)
         return 0;
     }
     int warpCount = 0;
-    if (!ReadLine(fp, line, sizeof(line)) || sscanf(line, "%d", &warpCount) != 1 ||
-        warpCount < 0 || warpCount > TILEMAP_MAX_WARPS) {
+    if (!ReadCount(fp, line, sizeof(line), TILEMAP_MAX_WARPS, &warpCount)) {
         fclose(fp);
         ClearMap(map);
         return 0;
     }
     for (int i = 0; i < warpCount; ++i) {
         Warp warp;
-        if (!ReadLine(fp, line, sizeof(line)) || !ParseWarpLine(line, &warp)) {
+        if (ReadLine(fp, line, sizeof(line)) != READLINE_OK || !ParseWarpLine(line, &warp)) {
             fclose(fp);
             ClearMap(map);
             return 0;
@@ -221,15 +222,14 @@ int LoadTileMap(TileMap *map, const char *path)
         return 0;
     }
     int npcCount = 0;
-    if (!ReadLine(fp, line, sizeof(line)) || sscanf(line, "%d", &npcCount) != 1 ||
-        npcCount < 0 || npcCount > TILEMAP_MAX_NPCS) {
+    if (!ReadCount(fp, line, sizeof(line), TILEMAP_MAX_NPCS, &npcCount)) {
         fclose(fp);
         ClearMap(map);
         return 0;
     }
     for (int i = 0; i < npcCount; ++i) {
         Npc npc;
-        if (!ReadLine(fp, line, sizeof(line)) || !ParseNpcLine(line, &npc)) {
+        if (ReadLine(fp, line, sizeof(line)) != READLINE_OK || !ParseNpcLine(line, &npc)) {
             fclose(fp);
             ClearMap(map);
             return 0;
@@ -250,15 +250,14 @@ int LoadTileMap(TileMap *map, const char *path)
         return 0;
     }
     int itemCount = 0;
-    if (!ReadLine(fp, line, sizeof(line)) || sscanf(line, "%d", &itemCount) != 1 ||
-        itemCount < 0 || itemCount > TILEMAP_MAX_ITEMS) {
+    if (!ReadCount(fp, line, sizeof(line), TILEMAP_MAX_ITEMS, &itemCount)) {
         fclose(fp);
         ClearMap(map);
         return 0;
     }
     for (int i = 0; i < itemCount; ++i) {
         Item item;
-        if (!ReadLine(fp, line, sizeof(line)) || !ParseItemLine(line, &item)) {
+        if (ReadLine(fp, line, sizeof(line)) != READLINE_OK || !ParseItemLine(line, &item)) {
             fclose(fp);
             ClearMap(map);
             return 0;

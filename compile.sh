@@ -151,7 +151,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-asan ---"
-        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c -o build/main-asan \
+        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o build/main-asan \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -162,7 +162,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-ubsan ---"
-        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c -o build/main-ubsan \
+        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o build/main-ubsan \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -173,7 +173,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-valgrind ---"
-        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c -o build/main-valgrind \
+        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o build/main-valgrind \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -216,7 +216,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Started: $(date)"
         echo ""
         echo "--- Building main-clang ---"
-        clang main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c -o build/main-clang \
+        clang main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o build/main-clang \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 -std=c99 -pipe \
             -lraylib -lm -lpthread -ldl -lrt -lX11 2>&1
@@ -235,13 +235,13 @@ if [ "$DEBUG_MODE" = true ]; then
 elif [ "$TEST_MODE" = true ]; then
     # Test build
     echo "Compiling tests..."
-    gcc resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c \
+    gcc resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c \
         /usr/local/include/unity/unity.c test/test.c \
         -o build/test_runner -Wall -Wextra -Wpedantic -std=c99 -pipe -I. \
         -lraylib -lm -lpthread -ldl -lrt -lX11
 elif [ "$FUZZ_MODE" = false ] && [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ]; then
     # Production build with size optimizations
-    gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c -o build/main \
+    gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o build/main \
         -Wall -Wextra -Wpedantic -std=c99 -Os -s -flto=auto -pipe \
         -ffunction-sections -fdata-sections -fomit-frame-pointer \
         -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -265,7 +265,7 @@ if [ "$DEBUG_MODE" = true ]; then
             --verbose --force --suppress=missingIncludeSystem \
             --suppress=staticFunction:resource.c --std=c99 \
             --checkers-report="$CHECKERS_REPORT" \
-            main.c leaderboard.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c 2>&1 || true
+            main.c leaderboard.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c 2>&1 || true
         echo ""
         echo "=== Checkers Report ==="
         cat "$CHECKERS_REPORT"
@@ -290,7 +290,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Clang-Tidy Version: $(clang-tidy --version 2>&1 | grep -i 'version' | head -1)"
         echo "Started: $(date)"
         echo ""
-        clang-tidy main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c -- \
+        clang-tidy main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -- \
             -std=c99 -I. -I/usr/include 2>&1 || true
         echo ""
         echo "Completed: $(date)"
@@ -313,7 +313,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Started: $(date)"
         echo ""
         scan-build -o build/scan-build-results gcc main.c \
-            resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c -o /dev/null -std=c99 \
+            resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c fileio.c -o /dev/null -std=c99 \
             -lraylib -lm -lpthread -ldl -lrt -lX11 2>&1 || true
         echo ""
         echo "Completed: $(date)"
@@ -475,19 +475,19 @@ elif [ "$FUZZ_MODE" = true ]; then
         echo "Started: $(date)"
         echo ""
         echo "--- Building fuzz_leaderboard target ---"
-        clang leaderboard.c fuzz/fuzz_leaderboard.c -o build/fuzz_leaderboard \
+        clang leaderboard.c fileio.c fuzz/fuzz_leaderboard.c -o build/fuzz_leaderboard \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 2>&1
         echo ""
         echo "--- Building fuzz_leaderboard_load target ---"
-        clang leaderboard.c fuzz/fuzz_leaderboard_load.c -o build/fuzz_leaderboard_load \
+        clang leaderboard.c fileio.c fuzz/fuzz_leaderboard_load.c -o build/fuzz_leaderboard_load \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_leaderboard_save target ---"
-        clang leaderboard.c fuzz/fuzz_leaderboard_save.c -o build/fuzz_leaderboard_save \
+        clang leaderboard.c fileio.c fuzz/fuzz_leaderboard_save.c -o build/fuzz_leaderboard_save \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
@@ -499,37 +499,37 @@ elif [ "$FUZZ_MODE" = true ]; then
             -std=c99 -Wall -Wextra -g -O1 2>&1
         echo ""
         echo "--- Building fuzz_initials_roundtrip target ---"
-        clang leaderboard.c fuzz/fuzz_initials_roundtrip.c -o build/fuzz_initials_roundtrip \
+        clang leaderboard.c fileio.c fuzz/fuzz_initials_roundtrip.c -o build/fuzz_initials_roundtrip \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_tilemap_parse target ---"
-        clang tilemap.c fuzz/fuzz_tilemap_parse.c -o build/fuzz_tilemap_parse \
+        clang tilemap.c fileio.c fuzz/fuzz_tilemap_parse.c -o build/fuzz_tilemap_parse \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_actor_move target ---"
-        clang tilemap.c actor.c fuzz/fuzz_actor_move.c -o build/fuzz_actor_move \
+        clang tilemap.c actor.c fileio.c fuzz/fuzz_actor_move.c -o build/fuzz_actor_move \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_actor_animation target ---"
-        clang tilemap.c actor.c fuzz/fuzz_actor_animation.c -o build/fuzz_actor_animation \
+        clang tilemap.c actor.c fileio.c fuzz/fuzz_actor_animation.c -o build/fuzz_actor_animation \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_dialogue_parse target ---"
-        clang dialogue.c fuzz/fuzz_dialogue_parse.c -o build/fuzz_dialogue_parse \
+        clang dialogue.c fileio.c fuzz/fuzz_dialogue_parse.c -o build/fuzz_dialogue_parse \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 2>&1
         echo ""
         echo "--- Building fuzz_savegame_load target ---"
-        clang savegame.c fuzz/fuzz_savegame_load.c -o build/fuzz_savegame_load \
+        clang savegame.c fileio.c fuzz/fuzz_savegame_load.c -o build/fuzz_savegame_load \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 2>&1

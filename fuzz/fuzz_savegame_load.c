@@ -73,6 +73,16 @@ static void CheckInvariants(const SaveGame *save)
 
     /* ----- Invariant 4: mapPath is bounded and null-terminated ----- */
     if (strlen(save->mapPath) >= SAVEGAME_MAP_PATH_LEN) __builtin_trap();
+
+    /* ----- Invariant 5: everything loaded can be saved back unchanged:
+     * non-empty, no ';' delimiter or line breaks, no negative values ----- */
+    if (strpbrk(save->mapPath, ";\r\n")) __builtin_trap();
+    if (save->spawnTileX < 0 || save->spawnTileY < 0) __builtin_trap();
+    for (int i = 0; i < save->itemCount; ++i) {
+        const char *name = save->items[i].name;
+        if (name[0] == '\0' || strpbrk(name, ";\r\n")) __builtin_trap();
+        if (save->items[i].itemId < 0) __builtin_trap();
+    }
 }
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)

@@ -108,3 +108,50 @@ const Warp* WarpTriggeredOnEnter(const TileMap *map, int prevX, int prevY,
     if (prevX == tileX && prevY == tileY) return NULL;
     return FindWarpAt(map, tileX, tileY);
 }
+
+int BoxesOverlap(Rectangle a, Rectangle b)
+{
+    return a.x < b.x + b.width && b.x < a.x + a.width &&
+           a.y < b.y + b.height && b.y < a.y + a.height;
+}
+
+static Rectangle ActorBox(const Actor *actor)
+{
+    return (Rectangle){ actor->position.x, actor->position.y, actor->width, actor->height };
+}
+
+// True if `after` overlaps any blocker that `before` didn't.
+static int HitsNewBlocker(Rectangle before, Rectangle after,
+                          const Rectangle *blockers, int count)
+{
+    for (int i = 0; i < count; ++i) {
+        if (BoxesOverlap(after, blockers[i]) && !BoxesOverlap(before, blockers[i])) return 1;
+    }
+    return 0;
+}
+
+void MoveActorWithBlockers(Actor *actor, float dx, float dy, const TileMap *map,
+                           float tileSize, const Rectangle *blockers, int count)
+{
+    if (!actor) return;
+    if (!blockers || count <= 0) {
+        MoveActor(actor, dx, dy, map, tileSize);
+        return;
+    }
+
+    // A zero move first, so MoveActor's non-finite position self-heal runs
+    // before `before` is captured (otherwise a revert could restore NaN).
+    MoveActor(actor, 0.0f, 0.0f, map, tileSize);
+
+    Rectangle before = ActorBox(actor);
+    MoveActor(actor, dx, 0.0f, map, tileSize);
+    if (HitsNewBlocker(before, ActorBox(actor), blockers, count)) {
+        actor->position.x = before.x;
+    }
+
+    before = ActorBox(actor);
+    MoveActor(actor, 0.0f, dy, map, tileSize);
+    if (HitsNewBlocker(before, ActorBox(actor), blockers, count)) {
+        actor->position.y = before.y;
+    }
+}

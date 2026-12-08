@@ -57,4 +57,17 @@ int ResolveSpawnTile(const TileMap *map, int *tileX, int *tileY);
 const Warp* WarpTriggeredOnEnter(const TileMap *map, int prevX, int prevY,
                                  int tileX, int tileY);
 
+// True if the two boxes' interiors overlap. Boxes that only touch along an
+// edge don't overlap (matching BoxCollidesTileMap's flush-is-free rule).
+int BoxesOverlap(Rectangle a, Rectangle b);
+
+// MoveActor, plus solid blockers that aren't part of the tile map (e.g.
+// NPCs). Each axis is resolved independently, like MoveActor, and a step on
+// an axis is undone if it makes the actor overlap a blocker it wasn't
+// already overlapping -- so an actor that starts inside a blocker (spawned
+// on an NPC's tile) can still walk out instead of being stuck. A NULL actor
+// is a no-op; NULL blockers or count <= 0 means no blockers.
+void MoveActorWithBlockers(Actor *actor, float dx, float dy, const TileMap *map,
+                           float tileSize, const Rectangle *blockers, int count);
+
 #endif // GAME_H

@@ -250,7 +250,13 @@ int main(void)
                 player.facing = DIR_DOWN;
             }
 
-            MoveActor(&player, dx, dy, &map, TILE_SIZE);
+            // NPCs are solid: the player walks around them, not through.
+            Rectangle npcBoxes[TILEMAP_MAX_NPCS];
+            for (int i = 0; i < npcActorCount; ++i) {
+                npcBoxes[i] = (Rectangle){ npcActors[i].position.x, npcActors[i].position.y,
+                                           npcActors[i].width, npcActors[i].height };
+            }
+            MoveActorWithBlockers(&player, dx, dy, &map, TILE_SIZE, npcBoxes, npcActorCount);
             UpdateActorAnimation(&player, dx != 0.0f || dy != 0.0f, GetFrameTime());
 
             int playerTileX = 0;
@@ -264,8 +270,12 @@ int main(void)
                 if (npc) {
                     const char *dialoguePath = FindResourceFile(npc->dialogueFile);
                     if (LoadDialogue(&activeDialogue, dialoguePath)) {
-                        dialogueLine = 0;
-                        gameState = STATE_DIALOGUE;
+                        // A valid but empty (0-line) script has nothing to
+                        // show, so don't open an empty dialogue box.
+                        if (activeDialogue.lineCount > 0) {
+                            dialogueLine = 0;
+                            gameState = STATE_DIALOGUE;
+                        }
                     } else {
                         fprintf(stderr, "Failed to load dialogue: %s\n", npc->dialogueFile);
                     }
@@ -277,8 +287,11 @@ int main(void)
             // standing on an item while facing and talking to an NPC), and
             // a pickup here must not silently replace that dialogue.
             const Item *item = FindItemAt(&map, playerTileX, playerTileY);
-            if (item && gameState == STATE_EXPLORING && !SaveGameHasItem(&save, item->itemId)) {
-                AddSaveGameItem(&save, item->itemId, item->name);
+            // Only announce a pickup that was actually recorded: if the save
+            // is full, AddSaveGameItem refuses it, and showing "Got" anyway
+            // would re-trigger the same message every frame on this tile.
+            if (item && gameState == STATE_EXPLORING && !SaveGameHasItem(&save, item->itemId) &&
+                AddSaveGameItem(&save, item->itemId, item->name)) {
                 SaveSaveGame(&save);
                 activeDialogue.lineCount = 1;
                 snprintf(activeDialogue.lines[0], sizeof(activeDialogue.lines[0]),

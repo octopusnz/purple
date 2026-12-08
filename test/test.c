@@ -14,12 +14,14 @@
 #include <raylib/raylib.h>
 #include "../actor.h"
 #include "../dialogue.h"
+#include "../fileio.h"
 #include "../game.h"
 #include "../leaderboard.h"
 #include "../resource.h"
 #include "../savegame.h"
 #include "../tilemap.h"
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2345,6 +2347,512 @@ void test_SpawnPositionPlayerCanMoveFromAnyResolvedSpawn(void) {
     TEST_ASSERT_TRUE(player.position.x != start.x || player.position.y != start.y);
 }
 
+// ==================== FileIO Tests ====================
+
+void test_ParseWholeInt_AcceptsPlainAndPaddedValues(void) {
+    int v = 0;
+    TEST_ASSERT_TRUE(ParseWholeInt("42", &v));
+    TEST_ASSERT_EQUAL_INT(42, v);
+    TEST_ASSERT_TRUE(ParseWholeInt(" \t-7\t ", &v));
+    TEST_ASSERT_EQUAL_INT(-7, v);
+    TEST_ASSERT_TRUE(ParseWholeInt("2147483647", &v));
+    TEST_ASSERT_EQUAL_INT(INT_MAX, v);
+    TEST_ASSERT_TRUE(ParseWholeInt("-2147483648", &v));
+    TEST_ASSERT_EQUAL_INT(INT_MIN, v);
+}
+
+void test_ParseWholeInt_RejectsMalformedAndOverflow(void) {
+    static const char *const bad[] = {
+        "", "   ", "x", "5x", "5 5", "+5", "-", "--5", "1.5", "\n5",
+        "2147483648", "-2147483649", "99999999999999999999",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        int v = 123;
+        TEST_ASSERT_FALSE_MESSAGE(ParseWholeInt(bad[i], &v), bad[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(123, v, bad[i]);  // untouched on failure
+    }
+    int v = 0;
+    TEST_ASSERT_FALSE(ParseWholeInt(NULL, &v));
+    TEST_ASSERT_FALSE(ParseWholeInt("1", NULL));
+}
+
+void test_ParseKeyedInt_RequiresKeywordSeparatorAndWholeValue(void) {
+    int v = 0;
+    TEST_ASSERT_TRUE(ParseKeyedInt("WIDTH 10", "WIDTH", &v));
+    TEST_ASSERT_EQUAL_INT(10, v);
+    TEST_ASSERT_TRUE(ParseKeyedInt("WIDTH\t 3", "WIDTH", &v));
+    TEST_ASSERT_FALSE(ParseKeyedInt("WIDTH10", "WIDTH", &v));
+    TEST_ASSERT_FALSE(ParseKeyedInt("WIDTHS 10", "WIDTH", &v));
+    TEST_ASSERT_FALSE(ParseKeyedInt("WIDTH 10abc", "WIDTH", &v));
+    TEST_ASSERT_FALSE(ParseKeyedInt("WIDTH", "WIDTH", &v));
+    TEST_ASSERT_FALSE(ParseKeyedInt(" WIDTH 10", "WIDTH", &v));
+    TEST_ASSERT_FALSE(ParseKeyedInt(NULL, "WIDTH", &v));
+    TEST_ASSERT_FALSE(ParseKeyedInt("WIDTH 1", NULL, &v));
+}
+
+void test_SplitFields_ExactCountOnly(void) {
+    char *f[3];
+    char ok[] = "a,,c";
+    TEST_ASSERT_TRUE(SplitFields(ok, ',', f, 3));
+    TEST_ASSERT_EQUAL_STRING("a", f[0]);
+    TEST_ASSERT_EQUAL_STRING("", f[1]);
+    TEST_ASSERT_EQUAL_STRING("c", f[2]);
+
+    char tooFew[] = "a,b";
+    TEST_ASSERT_FALSE(SplitFields(tooFew, ',', f, 3));
+    char tooMany[] = "a,b,c,d";
+    TEST_ASSERT_FALSE(SplitFields(tooMany, ',', f, 3));
+    char single[] = "only";
+    TEST_ASSERT_TRUE(SplitFields(single, ',', f, 1));
+    TEST_ASSERT_EQUAL_STRING("only", f[0]);
+    TEST_ASSERT_FALSE(SplitFields(NULL, ',', f, 1));
+    TEST_ASSERT_FALSE(SplitFields(single, ',', NULL, 1));
+    TEST_ASSERT_FALSE(SplitFields(single, ',', f, 0));
+}
+
+void test_CopyBoundedString_RejectsEmptyAndOversized(void) {
+    char dst[4] = "zzz";
+    TEST_ASSERT_TRUE(CopyBoundedString(dst, sizeof(dst), "abc"));  // len 3 fits in 4
+    TEST_ASSERT_EQUAL_STRING("abc", dst);
+    TEST_ASSERT_FALSE(CopyBoundedString(dst, sizeof(dst), "abcd"));
+    TEST_ASSERT_FALSE(CopyBoundedString(dst, sizeof(dst), ""));
+    TEST_ASSERT_EQUAL_STRING("abc", dst);  // untouched on failure
+    TEST_ASSERT_FALSE(CopyBoundedString(NULL, 4, "a"));
+    TEST_ASSERT_FALSE(CopyBoundedString(dst, 0, "a"));
+    TEST_ASSERT_FALSE(CopyBoundedString(dst, sizeof(dst), NULL));
+}
+
+// Write content to a temp file and reopen it for reading.
+static FILE* OpenTempText(const char *content) {
+    const char *path = WriteTempDialogueFile(content);
+    return path ? fopen(path, "r") : NULL;
+}
+
+void test_ReadLine_OverlongLineIsReportedAndSkippedWhole(void) {
+    FILE *fp = OpenTempText("abcdefghij\nnext\n");
+    TEST_ASSERT_NOT_NULL(fp);
+    char buf[6];
+    TEST_ASSERT_EQUAL_INT(READLINE_TOO_LONG, ReadLine(fp, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_INT(READLINE_OK, ReadLine(fp, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("next", buf);
+    TEST_ASSERT_EQUAL_INT(READLINE_EOF, ReadLine(fp, buf, sizeof(buf)));
+    fclose(fp);
+}
+
+void test_ReadLine_LineExactlyFillingBufferFits(void) {
+    FILE *fp = OpenTempText("abcde\nxy\r\nabcde");
+    TEST_ASSERT_NOT_NULL(fp);
+    char buf[6];  // holds 5 chars + NUL
+    TEST_ASSERT_EQUAL_INT(READLINE_OK, ReadLine(fp, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("abcde", buf);
+    TEST_ASSERT_EQUAL_INT(READLINE_OK, ReadLine(fp, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("xy", buf);
+    TEST_ASSERT_EQUAL_INT(READLINE_OK, ReadLine(fp, buf, sizeof(buf)));  // at EOF, no newline
+    TEST_ASSERT_EQUAL_STRING("abcde", buf);
+    TEST_ASSERT_EQUAL_INT(READLINE_EOF, ReadLine(fp, buf, sizeof(buf)));
+    fclose(fp);
+}
+
+void test_ReadLine_InvalidArgumentsReturnEof(void) {
+    char buf[8];
+    TEST_ASSERT_EQUAL_INT(READLINE_EOF, ReadLine(NULL, buf, sizeof(buf)));
+    FILE *fp = OpenTempText("x\n");
+    TEST_ASSERT_NOT_NULL(fp);
+    TEST_ASSERT_EQUAL_INT(READLINE_EOF, ReadLine(fp, NULL, sizeof(buf)));
+    TEST_ASSERT_EQUAL_INT(READLINE_EOF, ReadLine(fp, buf, 1));
+    fclose(fp);
+}
+
+void test_GetDataFilePath_UsesHomeOrCwd(void) {
+    char out[256];
+    setenv("HOME", "/some/home", 1);  // restored by tearDown
+    TEST_ASSERT_EQUAL_STRING("/some/home/.purple/x.txt", GetDataFilePath(out, sizeof(out), "x.txt"));
+    setenv("HOME", "", 1);
+    TEST_ASSERT_EQUAL_STRING("x.txt", GetDataFilePath(out, sizeof(out), "x.txt"));
+    unsetenv("HOME");
+    TEST_ASSERT_EQUAL_STRING(".", GetDataDir());
+}
+
+void test_AtomicWrite_ReplacesFileAndRemovesTemp(void) {
+    char dir[64];
+    snprintf(dir, sizeof(dir), "/tmp/purpletestXXXXXX");
+    TEST_ASSERT_NOT_NULL(MakeTempDir(dir));
+    char path[128], tmp[160];
+    snprintf(path, sizeof(path), "%s/data.txt", dir);
+    FILE *old = fopen(path, "w");
+    TEST_ASSERT_NOT_NULL(old);
+    fputs("old\n", old);
+    fclose(old);
+
+    FILE *fp = BeginAtomicWrite(path, tmp, sizeof(tmp));
+    TEST_ASSERT_NOT_NULL(fp);
+    fputs("new\n", fp);
+    // Until commit, the original is untouched.
+    FILE *check = fopen(path, "r");
+    char line[16] = {0};
+    TEST_ASSERT_NOT_NULL(fgets(line, sizeof(line), check));
+    fclose(check);
+    TEST_ASSERT_EQUAL_STRING("old\n", line);
+
+    TEST_ASSERT_TRUE(CommitAtomicWrite(fp, tmp, path));
+    check = fopen(path, "r");
+    TEST_ASSERT_NOT_NULL(fgets(line, sizeof(line), check));
+    fclose(check);
+    TEST_ASSERT_EQUAL_STRING("new\n", line);
+    TEST_ASSERT_FALSE(file_exists(tmp));
+}
+
+void test_AtomicWrite_FailedCommitRemovesTempAndKeepsTarget(void) {
+    // Renaming a file over a non-empty directory fails on every POSIX
+    // system, which stands in for any commit-time failure.
+    char dir[64];
+    snprintf(dir, sizeof(dir), "/tmp/purpletestXXXXXX");
+    TEST_ASSERT_NOT_NULL(MakeTempDir(dir));
+    char target[128], inner[160], tmp[200];
+    snprintf(target, sizeof(target), "%s/target", dir);
+    TEST_ASSERT_EQUAL_INT(0, mkdir(target, 0700));
+    snprintf(inner, sizeof(inner), "%s/keep", target);
+    FILE *k = fopen(inner, "w");
+    TEST_ASSERT_NOT_NULL(k);
+    fclose(k);
+
+    FILE *fp = BeginAtomicWrite(target, tmp, sizeof(tmp));
+    TEST_ASSERT_NOT_NULL(fp);
+    fputs("data", fp);
+    TEST_ASSERT_FALSE(CommitAtomicWrite(fp, tmp, target));
+    TEST_ASSERT_FALSE(file_exists(tmp));
+    TEST_ASSERT_TRUE(directory_exists(target));
+    TEST_ASSERT_TRUE(file_exists(inner));
+}
+
+void test_AtomicWrite_InvalidArguments(void) {
+    char tiny[4];
+    TEST_ASSERT_NULL(BeginAtomicWrite("/tmp/some/long/path", tiny, sizeof(tiny)));
+    TEST_ASSERT_NULL(BeginAtomicWrite(NULL, tiny, sizeof(tiny)));
+    TEST_ASSERT_NULL(BeginAtomicWrite("/tmp/x", NULL, 8));
+    TEST_ASSERT_FALSE(CommitAtomicWrite(NULL, "a", "b"));
+}
+
+// ==================== Strict parsing: tilemap / dialogue ====================
+
+#define MAP_PREFIX "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\n"
+
+static int LoadMapText(const char *content) {
+    const char *path = WriteTempMapFile(content);
+    TileMap map;
+    return path && LoadTileMap(&map, path);
+}
+
+void test_LoadTileMap_RejectsHeaderTrailingGarbageAndMissingSpace(void) {
+    TEST_ASSERT_FALSE(LoadMapText("WIDTH 2abc\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\n"
+                                  "WARPS\n0\nNPCS\n0\nITEMS\n0\n"));
+    TEST_ASSERT_FALSE(LoadMapText("WIDTH2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\n"
+                                  "WARPS\n0\nNPCS\n0\nITEMS\n0\n"));
+    TEST_ASSERT_FALSE(LoadMapText("WIDTH 99999999999\nHEIGHT 1\n"));
+}
+
+void test_LoadTileMap_RejectsCountTrailingGarbage(void) {
+    TEST_ASSERT_FALSE(LoadMapText(MAP_PREFIX "WARPS\n0x\nNPCS\n0\nITEMS\n0\n"));
+    TEST_ASSERT_FALSE(LoadMapText(MAP_PREFIX "WARPS\n0\nNPCS\n0 0\nITEMS\n0\n"));
+    TEST_ASSERT_TRUE(LoadMapText(MAP_PREFIX "WARPS\n 0 \nNPCS\n0\nITEMS\n0\n"));
+}
+
+void test_LoadTileMap_RejectsPlusSignedCell(void) {
+    TEST_ASSERT_FALSE(LoadMapText("WIDTH 2\nHEIGHT 1\nTILES\n+1,0\nCOLLISION\n0,0\n"
+                                  "WARPS\n0\nNPCS\n0\nITEMS\n0\n"));
+}
+
+void test_LoadTileMap_RejectsOverlongRowWithoutMisreadingRemainder(void) {
+    // A row longer than the line buffer must fail outright, not be split
+    // into a (valid-looking) prefix and a remainder read as the next line.
+    char content[1200];
+    char pad[700];
+    memset(pad, ' ', sizeof(pad) - 1);
+    pad[sizeof(pad) - 1] = '\0';
+    snprintf(content, sizeof(content),
+             "WIDTH 2\nHEIGHT 1\nTILES\n0,%s0\nCOLLISION\n0,0\nWARPS\n0\nNPCS\n0\nITEMS\n0\n", pad);
+    TEST_ASSERT_FALSE(LoadMapText(content));
+}
+
+void test_LoadTileMap_RejectsIntegerOverflowInEntries(void) {
+    TEST_ASSERT_FALSE(LoadMapText(MAP_PREFIX "WARPS\n1\n0,0,m.map,99999999999,0\nNPCS\n0\nITEMS\n0\n"));
+    TEST_ASSERT_FALSE(LoadMapText(MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n1\n0,0,99999999999,Key\n"));
+}
+
+void test_LoadTileMap_RejectsExtraOrMissingFields(void) {
+    TEST_ASSERT_FALSE(LoadMapText(MAP_PREFIX "WARPS\n1\n0,0,m.map,0,0,extra\nNPCS\n0\nITEMS\n0\n"));
+    TEST_ASSERT_FALSE(LoadMapText(MAP_PREFIX "WARPS\n1\n0,0,m.map,0,0junk\nNPCS\n0\nITEMS\n0\n"));
+    TEST_ASSERT_FALSE(LoadMapText(MAP_PREFIX "WARPS\n0\nNPCS\n1\n0,0,d.txt,extra\nITEMS\n0\n"));
+    TEST_ASSERT_FALSE(LoadMapText(MAP_PREFIX "WARPS\n0\nNPCS\n1\n0,0,\nITEMS\n0\n"));
+    // Previously "Rusty, Key" silently loaded as "Rusty".
+    TEST_ASSERT_FALSE(LoadMapText(MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n1\n0,0,1,Rusty, Key\n"));
+}
+
+void test_LoadTileMap_ItemNameLengthLimitIsExact(void) {
+    char name[TILEMAP_MAX_ITEM_NAME_LEN + 1];
+    char content[512];
+    TileMap map;
+
+    memset(name, 'N', TILEMAP_MAX_ITEM_NAME_LEN - 1);
+    name[TILEMAP_MAX_ITEM_NAME_LEN - 1] = '\0';
+    snprintf(content, sizeof(content), MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n1\n0,0,1,%s\n", name);
+    const char *path = WriteTempMapFile(content);
+    TEST_ASSERT_NOT_NULL(path);
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_STRING(name, map.items[0].name);
+
+    // One more char used to be silently truncated; now it's rejected.
+    memset(name, 'N', TILEMAP_MAX_ITEM_NAME_LEN);
+    name[TILEMAP_MAX_ITEM_NAME_LEN] = '\0';
+    snprintf(content, sizeof(content), MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n1\n0,0,1,%s\n", name);
+    TEST_ASSERT_FALSE(LoadMapText(content));
+}
+
+void test_LoadTileMap_RejectsOversizedPaths(void) {
+    char longPath[TILEMAP_MAX_PATH_LEN + 1];
+    memset(longPath, 'p', TILEMAP_MAX_PATH_LEN);
+    longPath[TILEMAP_MAX_PATH_LEN] = '\0';
+    char content[512];
+    snprintf(content, sizeof(content), MAP_PREFIX "WARPS\n1\n0,0,%s,0,0\nNPCS\n0\nITEMS\n0\n", longPath);
+    TEST_ASSERT_FALSE(LoadMapText(content));
+    snprintf(content, sizeof(content), MAP_PREFIX "WARPS\n0\nNPCS\n1\n0,0,%s\nITEMS\n0\n", longPath);
+    TEST_ASSERT_FALSE(LoadMapText(content));
+}
+
+void test_LoadTileMap_RejectsSemicolonInSavedStrings(void) {
+    // destMap becomes the save's mapPath and item names are saved as-is, so
+    // ';' (the save delimiter) would corrupt the save on the next load.
+    TEST_ASSERT_FALSE(LoadMapText(MAP_PREFIX "WARPS\n1\n0,0,maps/a;b.map,0,0\nNPCS\n0\nITEMS\n0\n"));
+    TEST_ASSERT_FALSE(LoadMapText(MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n1\n0,0,1,Key;2\n"));
+}
+
+void test_LoadDialogue_RejectsCountTrailingGarbage(void) {
+    const char *path = WriteTempDialogueFile("LINES\n2x\nA\nB\n");
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+}
+
+void test_LoadDialogue_RejectsLineLongerThanReadBuffer(void) {
+    char content[1200] = "LINES\n2\n";
+    size_t prefixLen = strlen(content);
+    memset(content + prefixLen, 'C', 700);
+    strcpy(content + prefixLen + 700, "\nShort\n");
+    const char *path = WriteTempDialogueFile(content);
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, dialogue.lineCount);
+}
+
+// ==================== Strict parsing: savegame ====================
+
+void test_LoadSaveGame_RejectsMalformedFirstLineFields(void) {
+    static const char *const bad[] = {
+        "maps/a.map;99999999999;1\n", "maps/a.map;1;2;3\n", "maps/a.map;1x;2\n",
+        "maps/a.map;1\n",
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        char home[64];
+        TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), bad[i]));
+        SaveGame save;
+        LoadSaveGame(&save);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("", save.mapPath, bad[i]);
+    }
+}
+
+void test_LoadSaveGame_RejectsOversizedMapPath(void) {
+    char content[200];
+    char path[SAVEGAME_MAP_PATH_LEN + 1];
+    memset(path, 'm', SAVEGAME_MAP_PATH_LEN);
+    path[SAVEGAME_MAP_PATH_LEN] = '\0';
+    snprintf(content, sizeof(content), "%s;1;1\n", path);
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), content));
+    SaveGame save;
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_STRING("", save.mapPath);
+}
+
+void test_LoadSaveGame_SkipsOversizedOrExtraFieldItems(void) {
+    char longName[SAVEGAME_ITEM_NAME_LEN + 1];
+    memset(longName, 'L', SAVEGAME_ITEM_NAME_LEN);
+    longName[SAVEGAME_ITEM_NAME_LEN] = '\0';
+    char content[256];
+    snprintf(content, sizeof(content), "maps/a.map;1;1\n1;%s\n2;Gem;extra\n3;Ok\n", longName);
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), content));
+    SaveGame save;
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_INT(1, save.itemCount);
+    TEST_ASSERT_EQUAL_INT(3, save.items[0].itemId);
+}
+
+void test_LoadSaveGame_OverlongItemLineIsNotSplitIntoAnItem(void) {
+    // The old fgets loop would split this line at the buffer boundary and
+    // then load its tail ("7;Evil") as a separate, bogus item.
+    char content[600] = "maps/a.map;1;1\n1;";
+    size_t len = strlen(content);
+    memset(content + len, 'A', 253);
+    strcpy(content + len + 253, "7;Evil\n");
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), content));
+    SaveGame save;
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_STRING("maps/a.map", save.mapPath);
+    TEST_ASSERT_EQUAL_INT(0, save.itemCount);
+}
+
+void test_LoadSaveGame_RejectsEmbeddedCarriageReturns(void) {
+    // Found by fuzz_savegame_load: a mid-line '\r' survived loading but made
+    // the save unwritable. Loading now applies SaveSaveGame's own rule.
+    char home[64];
+    SaveGame save;
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/a\r.map;1;1\n"));
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_STRING("", save.mapPath);
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/a.map;1;1\n4;Bad\rName\n5;Ok\n"));
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_INT(1, save.itemCount);
+    TEST_ASSERT_EQUAL_INT(5, save.items[0].itemId);
+}
+
+void test_AddSaveGameItem_RejectsUnstorableNamesAndIds(void) {
+    SaveGame save = {0};
+    char longName[SAVEGAME_ITEM_NAME_LEN + 1];
+    memset(longName, 'L', SAVEGAME_ITEM_NAME_LEN);
+    longName[SAVEGAME_ITEM_NAME_LEN] = '\0';
+    TEST_ASSERT_FALSE(AddSaveGameItem(&save, 1, "a;b"));
+    TEST_ASSERT_FALSE(AddSaveGameItem(&save, 1, "a\nb"));
+    TEST_ASSERT_FALSE(AddSaveGameItem(&save, 1, "a\rb"));
+    TEST_ASSERT_FALSE(AddSaveGameItem(&save, 1, ""));
+    TEST_ASSERT_FALSE(AddSaveGameItem(&save, 1, longName));
+    TEST_ASSERT_FALSE(AddSaveGameItem(&save, -1, "Key"));
+    TEST_ASSERT_EQUAL_INT(0, save.itemCount);
+    TEST_ASSERT_TRUE(AddSaveGameItem(&save, 1, "Key"));
+    TEST_ASSERT_FALSE(AddSaveGameItem(&save, 1, "Key"));  // duplicate
+    TEST_ASSERT_EQUAL_INT(1, save.itemCount);
+}
+
+void test_SaveSaveGame_RefusesUnstorableMapPathKeepingOldSave(void) {
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/good.map;1;1\n"));
+    SaveGame bad = {0};
+    snprintf(bad.mapPath, sizeof(bad.mapPath), "maps/a;b.map");
+    SaveSaveGame(&bad);
+    SaveGame empty = {0};
+    SaveSaveGame(&empty);  // empty mapPath
+
+    SaveGame loaded;
+    LoadSaveGame(&loaded);
+    TEST_ASSERT_EQUAL_STRING("maps/good.map", loaded.mapPath);
+}
+
+void test_SaveSaveGame_SkipsUnstorableItemsAndLeavesNoTempFile(void) {
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), NULL));
+    SaveGame save = {0};
+    snprintf(save.mapPath, sizeof(save.mapPath), "maps/a.map");
+    save.itemCount = 2;
+    save.items[0].itemId = 1;
+    snprintf(save.items[0].name, sizeof(save.items[0].name), "Bad;Name");  // filled directly
+    save.items[1].itemId = 2;
+    snprintf(save.items[1].name, sizeof(save.items[1].name), "Good");
+    SaveSaveGame(&save);
+
+    char tmpPath[160];
+    snprintf(tmpPath, sizeof(tmpPath), "%s/.purple/save.txt.tmp", home);
+    TEST_ASSERT_FALSE(file_exists(tmpPath));
+
+    SaveGame loaded;
+    LoadSaveGame(&loaded);
+    TEST_ASSERT_EQUAL_INT(1, loaded.itemCount);
+    TEST_ASSERT_EQUAL_INT(2, loaded.items[0].itemId);
+}
+
+void test_SaveSaveGame_RefusesCorruptItemCount(void) {
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/good.map;1;1\n"));
+    SaveGame save = {0};
+    snprintf(save.mapPath, sizeof(save.mapPath), "maps/other.map");
+    save.itemCount = SAVEGAME_MAX_ITEMS + 1;
+    SaveSaveGame(&save);
+    save.itemCount = -1;
+    SaveSaveGame(&save);
+    SaveGame loaded;
+    LoadSaveGame(&loaded);
+    TEST_ASSERT_EQUAL_STRING("maps/good.map", loaded.mapPath);
+}
+
+// ==================== NPC blocking ====================
+
+void test_BoxesOverlap_InteriorOnly(void) {
+    Rectangle a = { 0.0f, 0.0f, 10.0f, 10.0f };
+    TEST_ASSERT_TRUE(BoxesOverlap(a, (Rectangle){ 5.0f, 5.0f, 10.0f, 10.0f }));
+    TEST_ASSERT_FALSE(BoxesOverlap(a, (Rectangle){ 10.0f, 0.0f, 10.0f, 10.0f }));  // touching
+    TEST_ASSERT_FALSE(BoxesOverlap(a, (Rectangle){ 0.0f, 10.0f, 10.0f, 10.0f }));
+    TEST_ASSERT_FALSE(BoxesOverlap(a, (Rectangle){ 20.0f, 20.0f, 5.0f, 5.0f }));
+    TEST_ASSERT_TRUE(BoxesOverlap(a, (Rectangle){ 2.0f, 2.0f, 2.0f, 2.0f }));       // contained
+}
+
+void test_MoveActorWithBlockers_BlockedAxisOnlyAndSlides(void) {
+    // Row 0 of test_room is all walkable. Blocker sits to the right.
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle npc = { 40.0f, 0.0f, 24.0f, 24.0f };
+    Actor actor = { .position = { 14.0f, 4.0f }, .width = 24.0f, .height = 24.0f };
+    MoveActorWithBlockers(&actor, 3.0f, 0.0f, &map, 32.0f, &npc, 1);  // would reach 41 > 40
+    TEST_ASSERT_EQUAL_FLOAT(14.0f, actor.position.x);
+    MoveActorWithBlockers(&actor, 2.0f, 0.0f, &map, 32.0f, &npc, 1);  // flush at 40: allowed
+    TEST_ASSERT_EQUAL_FLOAT(16.0f, actor.position.x);
+    // Diagonal input: x blocked, y still applies (slide along the NPC).
+    MoveActorWithBlockers(&actor, 3.0f, -2.0f, &map, 32.0f, &npc, 1);
+    TEST_ASSERT_EQUAL_FLOAT(16.0f, actor.position.x);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f, actor.position.y);
+}
+
+void test_MoveActorWithBlockers_BlocksVerticalMove(void) {
+    // Row 0 of test_room is walkable; the NPC sits directly below in row 0.
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle npc = { 100.0f, 30.0f, 24.0f, 24.0f };
+    Actor actor = { .position = { 100.0f, 4.0f }, .width = 24.0f, .height = 24.0f };
+    MoveActorWithBlockers(&actor, 0.0f, 3.0f, &map, 32.0f, &npc, 1);  // bottom 31 > 30
+    TEST_ASSERT_EQUAL_FLOAT(4.0f, actor.position.y);
+    MoveActorWithBlockers(&actor, 0.0f, 2.0f, &map, 32.0f, &npc, 1);  // flush at 30
+    TEST_ASSERT_EQUAL_FLOAT(6.0f, actor.position.y);
+}
+
+void test_MoveActorWithBlockers_CanWalkOutOfOverlappedBlocker(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle npc = { 100.0f, 4.0f, 24.0f, 24.0f };
+    Actor actor = { .position = { 100.0f, 4.0f }, .width = 24.0f, .height = 24.0f };  // on top of it
+    MoveActorWithBlockers(&actor, 3.0f, 0.0f, &map, 32.0f, &npc, 1);
+    TEST_ASSERT_EQUAL_FLOAT(103.0f, actor.position.x);
+}
+
+void test_MoveActorWithBlockers_NoBlockersMatchesMoveActor(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Actor a = { .position = { 14.0f, 4.0f }, .width = 24.0f, .height = 24.0f };
+    Actor b = a;
+    MoveActorWithBlockers(&a, 3.0f, 2.0f, &map, 32.0f, NULL, 0);
+    MoveActor(&b, 3.0f, 2.0f, &map, 32.0f);
+    TEST_ASSERT_EQUAL_FLOAT(b.position.x, a.position.x);
+    TEST_ASSERT_EQUAL_FLOAT(b.position.y, a.position.y);
+    MoveActorWithBlockers(NULL, 1.0f, 1.0f, &map, 32.0f, NULL, 0);  // must not crash
+}
+
+void test_MoveActorWithBlockers_NonFinitePositionHealsNotRestored(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle npc = { 200.0f, 200.0f, 24.0f, 24.0f };
+    Actor actor = { .position = { NAN, 4.0f }, .width = 24.0f, .height = 24.0f };
+    MoveActorWithBlockers(&actor, 0.0f, 0.0f, &map, 32.0f, &npc, 1);
+    TEST_ASSERT_TRUE(isfinite(actor.position.x));
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -2551,6 +3059,46 @@ int main(void) {
     RUN_TEST(test_ResolveSpawnTile_NullArgumentsFail);
     RUN_TEST(test_WarpTriggeredOnEnter_FiresOnlyWhenEnteringTile);
     RUN_TEST(test_SpawnPositionPlayerCanMoveFromAnyResolvedSpawn);
+
+    // FileIO, strict parsing, atomic saves, NPC blocking
+    RUN_TEST(test_ParseWholeInt_AcceptsPlainAndPaddedValues);
+    RUN_TEST(test_ParseWholeInt_RejectsMalformedAndOverflow);
+    RUN_TEST(test_ParseKeyedInt_RequiresKeywordSeparatorAndWholeValue);
+    RUN_TEST(test_SplitFields_ExactCountOnly);
+    RUN_TEST(test_CopyBoundedString_RejectsEmptyAndOversized);
+    RUN_TEST(test_ReadLine_OverlongLineIsReportedAndSkippedWhole);
+    RUN_TEST(test_ReadLine_LineExactlyFillingBufferFits);
+    RUN_TEST(test_ReadLine_InvalidArgumentsReturnEof);
+    RUN_TEST(test_GetDataFilePath_UsesHomeOrCwd);
+    RUN_TEST(test_AtomicWrite_ReplacesFileAndRemovesTemp);
+    RUN_TEST(test_AtomicWrite_FailedCommitRemovesTempAndKeepsTarget);
+    RUN_TEST(test_AtomicWrite_InvalidArguments);
+    RUN_TEST(test_LoadTileMap_RejectsHeaderTrailingGarbageAndMissingSpace);
+    RUN_TEST(test_LoadTileMap_RejectsCountTrailingGarbage);
+    RUN_TEST(test_LoadTileMap_RejectsPlusSignedCell);
+    RUN_TEST(test_LoadTileMap_RejectsOverlongRowWithoutMisreadingRemainder);
+    RUN_TEST(test_LoadTileMap_RejectsIntegerOverflowInEntries);
+    RUN_TEST(test_LoadTileMap_RejectsExtraOrMissingFields);
+    RUN_TEST(test_LoadTileMap_ItemNameLengthLimitIsExact);
+    RUN_TEST(test_LoadTileMap_RejectsOversizedPaths);
+    RUN_TEST(test_LoadTileMap_RejectsSemicolonInSavedStrings);
+    RUN_TEST(test_LoadDialogue_RejectsCountTrailingGarbage);
+    RUN_TEST(test_LoadDialogue_RejectsLineLongerThanReadBuffer);
+    RUN_TEST(test_LoadSaveGame_RejectsMalformedFirstLineFields);
+    RUN_TEST(test_LoadSaveGame_RejectsOversizedMapPath);
+    RUN_TEST(test_LoadSaveGame_SkipsOversizedOrExtraFieldItems);
+    RUN_TEST(test_LoadSaveGame_OverlongItemLineIsNotSplitIntoAnItem);
+    RUN_TEST(test_LoadSaveGame_RejectsEmbeddedCarriageReturns);
+    RUN_TEST(test_AddSaveGameItem_RejectsUnstorableNamesAndIds);
+    RUN_TEST(test_SaveSaveGame_RefusesUnstorableMapPathKeepingOldSave);
+    RUN_TEST(test_SaveSaveGame_SkipsUnstorableItemsAndLeavesNoTempFile);
+    RUN_TEST(test_SaveSaveGame_RefusesCorruptItemCount);
+    RUN_TEST(test_BoxesOverlap_InteriorOnly);
+    RUN_TEST(test_MoveActorWithBlockers_BlockedAxisOnlyAndSlides);
+    RUN_TEST(test_MoveActorWithBlockers_BlocksVerticalMove);
+    RUN_TEST(test_MoveActorWithBlockers_CanWalkOutOfOverlappedBlocker);
+    RUN_TEST(test_MoveActorWithBlockers_NoBlockersMatchesMoveActor);
+    RUN_TEST(test_MoveActorWithBlockers_NonFinitePositionHealsNotRestored);
 
     return UNITY_END();
 }

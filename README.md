@@ -91,7 +91,9 @@ After building, run the game:
 purple/
 ├── main.c                   # Game loop and rendering
 ├── game.c/h                 # Window-independent game rules (spawn placement, camera
-│                             # clamping, facing/tile helpers, warp triggering)
+│                             # clamping, facing/tile helpers, warp triggering, NPC blocking)
+├── fileio.c/h               # Shared text-file helpers: line reading, strict int/field
+│                             # parsing, data directory, atomic (crash-safe) file writes
 ├── actor.c/h                # Actor movement and tile collision resolution
 ├── tilemap.c/h              # Tile map parsing, tile/box collision, warp/NPC/item queries
 ├── dialogue.c/h              # Dialogue script parsing
@@ -189,6 +191,9 @@ All logs are saved to `logs/` directory with timestamps.
 
 Progress (current room, spawn tile, and collected items) is stored at
 `$HOME/.purple/save.txt` and loaded automatically on launch; see `savegame.c/h`.
+Saves are written atomically (to `save.txt.tmp`, then renamed into place), so a crash
+mid-save keeps the previous save. A saved spawn that no longer fits the map (out of
+bounds or on a solid tile) is replaced with a walkable one on load.
 
 ## Leaderboard (dormant)
 

@@ -35,15 +35,21 @@ typedef struct {
 // LoadLeaderboard uses.
 void LoadSaveGame(SaveGame *save);
 
-// Save to persistent storage. Best-effort: ignores write errors, same as
-// SaveLeaderboard.
+// Save to persistent storage. The file is replaced atomically (written to a
+// temp file, then renamed), so a crash or full disk mid-save leaves the
+// previous save intact. Best-effort: write errors are otherwise ignored. A
+// save whose mapPath is empty, oversized, or contains ';' or a line break
+// isn't written at all (it couldn't be loaded back); unstorable item names
+// are skipped.
 void SaveSaveGame(const SaveGame *save);
 
 // True if itemId is already recorded in *save.
 int SaveGameHasItem(const SaveGame *save, int itemId);
 
-// Record itemId/name as collected. No-op if itemId is already present or
-// the save is already at SAVEGAME_MAX_ITEMS.
-void AddSaveGameItem(SaveGame *save, int itemId, const char *name);
+// Record itemId/name as collected. Returns 1 if added; 0 (no-op) if itemId
+// is negative or already present, the save is already at
+// SAVEGAME_MAX_ITEMS, or name is empty, too long for SavedItem.name (never
+// silently truncated), or contains ';' or a line break.
+int AddSaveGameItem(SaveGame *save, int itemId, const char *name);
 
 #endif // SAVEGAME_H

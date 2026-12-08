@@ -55,7 +55,12 @@ typedef struct {
 // On any failure (missing file, bad header, wrong dimensions, non-numeric or
 // out-of-range cell, wrong row/column count, malformed WARPS, NPCS, or
 // ITEMS section) returns 0 and zeroes *map (width = height = 0) rather than
-// leaving a partially-populated map.
+// leaving a partially-populated map. Parsing is strict: numbers must be
+// whole in-range ints (no trailing text, no overflow), each entry line must
+// have exactly its field count, a line longer than the read buffer is
+// rejected, and string fields that don't fit (destMap, dialogueFile, item
+// name) are rejected rather than truncated. destMap and item names may not
+// contain ';', since both are written into the save file.
 int LoadTileMap(TileMap *map, const char *path);
 
 // True if tile (tx,ty) is solid. Out-of-bounds coordinates are solid (a
