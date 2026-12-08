@@ -22,6 +22,8 @@
       4. Asserting that positions after a NUL in the source are padded with ' '.
       5. Asserting that initials[3] is always '\0'.
       6. Asserting that lb.count never exceeds LEADERBOARD_MAX_ENTRIES.
+      7. Asserting that initials containing ';', '\r' or '\n' (which would
+         corrupt the leaderboard file) are rejected, and nothing else is.
 
     Input layout (minimum 4 bytes):
       [0..2]  raw bytes  initials source (all 256 values exercised per position)
@@ -60,6 +62,17 @@ static char ExpectedInitial(const char *src, int i)
     return c;
 }
 
+/* True if src (up to its first NUL, at most 3 bytes) contains a byte that
+ * AddLeaderboardEntry must reject because it would corrupt the file format.
+ */
+static int HasUnstorableInitial(const char *src)
+{
+    for (int i = 0; i < 3 && src[i] != '\0'; ++i) {
+        if (src[i] == ';' || src[i] == '\r' || src[i] == '\n') return 1;
+    }
+    return 0;
+}
+
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     if (size < 4) return 0;
 
@@ -90,7 +103,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
         __builtin_trap();
     }
 
-    /* The entry must have been added (fresh leaderboard, valid seconds) */
+    /* ----- Invariant: unstorable initials are rejected, all others added
+     * (fresh leaderboard, valid seconds) -----
+     */
+    if (HasUnstorableInitial(initials_src)) {
+        if (lb.count != 0) __builtin_trap();
+        return 0;
+    }
     if (lb.count != 1) {
         /* AddLeaderboardEntry failed to add a valid entry */
         __builtin_trap();
@@ -147,6 +166,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size) {
     for (size_t i = 0; i < lb.count; ++i) {
         /* Null-termination */
         if (lb.entries[i].initials[3] != '\0') {
+            __builtin_trap();
+        }
+        /* No stored entry may carry a byte that would corrupt the file */
+        if (HasUnstorableInitial(lb.entries[i].initials)) {
             __builtin_trap();
         }
 

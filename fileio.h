@@ -4,7 +4,7 @@
     Copyright (c) 2026 Jacob Doherty
     SPDX-License-Identifier: MIT
     File: fileio.h
-    Description: Shared text-file helpers: line reading, strict integer and
+    Description: Shared text-file helpers: line reading, strict number and
                  field parsing, the per-user data directory, and atomic
                  (crash-safe) file replacement
 ========================================================================= */
@@ -18,7 +18,7 @@
 // ReadLine results.
 #define READLINE_EOF 0
 #define READLINE_OK 1
-#define READLINE_TOO_LONG -1
+#define READLINE_TOO_LONG (-1)
 
 // Read one line into line[size], stripping a trailing \n and/or \r.
 // Returns READLINE_OK, READLINE_EOF (nothing left to read), or
@@ -36,6 +36,13 @@ int ReadMarker(FILE *fp, char *line, size_t size, const char *marker);
 // sscanf("%d")). Returns 1 and writes *out on success; *out is untouched
 // on failure.
 int ParseWholeInt(const char *s, int *out);
+
+// Parse s as one whole non-negative decimal number ("12", "12.", "12.345"),
+// allowing surrounding spaces/tabs. Stricter than strtof/sscanf("%f"):
+// rejects signs, exponents, hex floats, "nan"/"inf", trailing garbage, and
+// values too large for a finite float. Returns 1 and writes *out on
+// success; *out is untouched on failure.
+int ParseNonNegativeFloat(const char *s, float *out);
 
 // Parse "<keyword><space or tab><int>" (e.g. "WIDTH 10") as a whole line.
 int ParseKeyedInt(const char *line, const char *keyword, int *out);

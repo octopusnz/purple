@@ -18,5 +18,7 @@ Checks: >
   -cert-msc50-cpp,
   -cert-msc51-cpp
 WarningsAsErrors: ''
-HeaderFilterRegex: '^\./(ball|paddle|leaderboard|resource)\.h$'
+# Project headers to lint. clang-tidy sees headers by absolute path, so match
+# on the file name; add new headers here or their warnings stay suppressed.
+HeaderFilterRegex: '(^|/)(actor|dialogue|fileio|game|leaderboard|resource|savegame|tilemap)\.h$'
 FormatStyle: none

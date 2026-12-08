@@ -7,11 +7,11 @@
     File: fuzz_leaderboard_load.c
     Description: Coverage-guided fuzz testing for LoadLeaderboard file parsing
 
-    Exercises the sscanf-based file parser in leaderboard.c with arbitrary
-    byte sequences:
-      - NaN / Inf in the seconds field (sscanf parses these as valid floats
-        on POSIX; qsort with a NaN comparator has non-transitive behaviour)
-      - Lines longer than the 256-byte fgets buffer (truncation path)
+    Exercises the strict file parser in leaderboard.c (ReadLine, SplitFields,
+    ParseNonNegativeFloat) with arbitrary byte sequences:
+      - NaN / Inf in the seconds field (strtof parses these as valid floats;
+        qsort with a NaN comparator has non-transitive behaviour)
+      - Lines longer than the 256-byte line buffer (skipped whole)
       - Binary content and embedded null bytes
       - More than LEADERBOARD_MAX_ENTRIES lines (overflow guard)
       - winner field values other than 'A' or 'P'
@@ -67,7 +67,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     /* Write fuzzer bytes verbatim as the leaderboard file content.
      * This lets libFuzzer explore binary garbage, embedded NULs, lines that
-     * exceed the 256-byte fgets buffer, and NaN/Inf float strings.
+     * exceed the 256-byte line buffer, and NaN/Inf float strings.
      */
     FILE *fp = fopen(s_lb_path, "wb");
     if (!fp) return 0;
@@ -91,7 +91,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         }
 
         /* ----- Invariant 3: seconds must be finite and non-negative -----
-         * sscanf on POSIX parses "nan" and "inf" as valid floats.  If those
+         * strtof parses "nan" and "inf" as valid floats.  If those
          * slip through, qsort's comparator becomes non-transitive (all NaN
          * comparisons return 0), which is undefined behaviour in C.
          */

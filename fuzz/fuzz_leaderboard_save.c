@@ -20,7 +20,8 @@
 
     Invariants checked after LoadLeaderboard:
       1. lb2.count <= LEADERBOARD_MAX_ENTRIES
-      2. lb2.count <= lb.count  (save→load cannot invent new entries)
+      2. lb2.count == lb.count  (save→load loses and invents nothing:
+         AddLeaderboardEntry only stores entries that can round-trip)
       3. Every initials[3] == '\0'
       4. Every seconds is finite and >= 0
       5. Every winner is 'P' or 'A'
@@ -113,12 +114,21 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         __builtin_trap();
     }
 
-    /* ----- Invariant 2: load cannot produce more entries than were saved -----
-     * Entries with special characters in initials (newlines, semicolons, etc.)
-     * may fail to round-trip, so lb2.count <= lb.count is the safe bound.
+    /* ----- Invariant 2: save→load must keep every entry -----
+     * AddLeaderboardEntry rejects initials containing ';', '\r' or '\n', so
+     * everything it stored must be written and read back.
      */
-    if (lb2.count > lb.count) {
+    if (lb2.count != lb.count) {
         __builtin_trap();
+    }
+
+    /* No loaded entry may carry initials that would corrupt the file. */
+    for (size_t i = 0; i < lb2.count; ++i) {
+        if (memchr(lb2.entries[i].initials, ';', 3) ||
+            memchr(lb2.entries[i].initials, '\n', 3) ||
+            memchr(lb2.entries[i].initials, '\r', 3)) {
+            __builtin_trap();
+        }
     }
 
     for (size_t i = 0; i < lb2.count; ++i) {

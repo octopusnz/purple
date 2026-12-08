@@ -14,6 +14,8 @@
 #include <stdlib.h>
 #include <math.h>
 
+#define LEADERBOARD_LINE_BUFFER 256
+
 static int CompareEntries(const void *a, const void *b)
 {
     const LeaderboardEntry *ea = (const LeaderboardEntry *)a;
@@ -21,6 +23,21 @@ static int CompareEntries(const void *a, const void *b)
     if (ea->seconds < eb->seconds) return -1;
     if (ea->seconds > eb->seconds) return 1;
     return 0;
+}
+
+// An entry is storable if LoadLeaderboard would read it back unchanged:
+// initials NUL-terminated within their buffer and free of the ';' field
+// delimiter and line breaks (either would corrupt the line-based format), a
+// 'P'/'A' winner, and a finite time with the sign bit clear (-0.0 passes
+// ">= 0" but prints as "-0.000", which the loader rejects). AddLeaderboardEntry and
+// SaveLeaderboard share this one rule, so whatever can be added can be
+// saved and loaded back.
+static int IsStorableEntry(const LeaderboardEntry *e)
+{
+    if (!memchr(e->initials, '\0', sizeof(e->initials))) return 0;
+    if (strpbrk(e->initials, ";\r\n")) return 0;
+    if (e->winner != 'P' && e->winner != 'A') return 0;
+    return isfinite(e->seconds) && !signbit(e->seconds);
 }
 
 void LoadLeaderboard(Leaderboard *lb)
@@ -32,43 +49,31 @@ void LoadLeaderboard(Leaderboard *lb)
     FILE *fp = fopen(path, "r");
     if (!fp) return;
 
-    char line[256];
-    while (fgets(line, sizeof(line), fp) && lb->count < LEADERBOARD_MAX_ENTRIES) {
-        // Format: seconds;winner;initials
-        char initials[8] = {0};
-        char winner = 'P';
-        float seconds = 0.0f;
-        if (sscanf(line, "%f;%c;%7s", &seconds, &winner, initials) == 3) {
-            /* Reject non-finite or negative times: sscanf on POSIX parses
-             * "nan", "inf", and negative values as valid floats.  A NaN in
-             * the comparator makes qsort non-transitive (undefined behaviour);
-             * a negative time is not a valid game result.
-             */
-            if (!isfinite(seconds) || seconds < 0.0f) continue;
-            LeaderboardEntry *e = &lb->entries[lb->count++];
-            e->seconds = seconds;
-            e->winner = (winner == 'A') ? 'A' : 'P';
-            // Copy up to 3 chars and ensure null termination
-            size_t j = 0;
-            for (; j < 3 && initials[j] != '\0'; ++j) {
-                e->initials[j] = initials[j];
-            }
-            for (; j < 4; ++j) {
-                e->initials[j] = '\0';
-            }
-        }
+    // Format: seconds;winner;initials (as SaveLeaderboard writes it).
+    // Malformed or overlong lines are skipped rather than aborting the whole
+    // load. Each valid line goes through AddLeaderboardEntry, so loaded
+    // entries get the same normalization (uppercase, space-padded initials)
+    // and the same "keep only the fastest" rule as newly added ones.
+    char line[LEADERBOARD_LINE_BUFFER];
+    char *f[3];
+    int result;
+    while ((result = ReadLine(fp, line, sizeof(line))) != READLINE_EOF) {
+        if (result != READLINE_OK || !SplitFields(line, ';', f, 3)) continue;
+
+        float seconds;
+        if (!ParseNonNegativeFloat(f[0], &seconds)) continue;
+        if (strcmp(f[1], "P") != 0 && strcmp(f[1], "A") != 0) continue;
+        char initials[4];
+        if (!CopyBoundedString(initials, sizeof(initials), f[2])) continue;
+        AddLeaderboardEntry(lb, initials, f[1][0], seconds);
     }
     fclose(fp);
-
-    // Ensure sorted
-    if (lb->count > 1) {
-        qsort(lb->entries, lb->count, sizeof(LeaderboardEntry), CompareEntries);
-    }
 }
 
 void SaveLeaderboard(const Leaderboard *lb)
 {
     if (!lb) return;
+    if (lb->count > LEADERBOARD_MAX_ENTRIES) return;
     EnsureDataDirExists();
     char path[512];
     char tmpPath[520];
@@ -79,6 +84,9 @@ void SaveLeaderboard(const Leaderboard *lb)
 
     for (size_t i = 0; i < lb->count; ++i) {
         const LeaderboardEntry *e = &lb->entries[i];
+        // AddLeaderboardEntry never stores an unstorable entry, but a caller
+        // can still fill entries[] directly; skip rather than corrupt the file.
+        if (!IsStorableEntry(e)) continue;
         fprintf(fp, "%0.3f;%c;%s\n", (double)e->seconds, e->winner, e->initials);
     }
     (void)CommitAtomicWrite(fp, tmpPath, path);
@@ -99,11 +107,14 @@ static void UppercaseInitials(char *dst3, const char *src)
 void AddLeaderboardEntry(Leaderboard *lb, const char *initials, char winner, float seconds)
 {
     if (!lb) return;
-    if (!isfinite(seconds) || seconds < 0.0f) return;
     LeaderboardEntry e;
     UppercaseInitials(e.initials, initials ? initials : "   ");
     e.winner = (winner == 'A') ? 'A' : 'P';
-    e.seconds = seconds;
+    // -0.0 is a valid zero time; store it as +0.0 so it saves as "0.000".
+    e.seconds = (seconds == 0.0f) ? 0.0f : seconds;
+    // Rejects NaN/Inf/negative times and initials containing ';' or a line
+    // break.
+    if (!IsStorableEntry(&e)) return;
 
     // Insert into array
     if (lb->count < LEADERBOARD_MAX_ENTRIES) {

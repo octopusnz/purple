@@ -552,6 +552,12 @@ elif [ "$FUZZ_MODE" = true ]; then
     fi
     
     mkdir -p build/fuzz_artifacts
+    # Artifacts left by earlier runs would otherwise be counted as this run's
+    # findings. Move them aside (kept, so old failures can still be
+    # reproduced) so the summary reports only what this run finds.
+    mkdir -p build/fuzz_artifacts/previous
+    find build/fuzz_artifacts -maxdepth 1 -type f -exec mv -f {} build/fuzz_artifacts/previous/ \;
+    PREVIOUS_ARTIFACT_COUNT=$(find build/fuzz_artifacts/previous -type f | wc -l | tr -d ' ')
     
     FUZZ_LOG="logs/fuzz_$(date +%Y-%m-%d_%H-%M-%S).log"
 
@@ -752,65 +758,63 @@ elif [ "$FUZZ_MODE" = true ]; then
     echo "Corpus created: $NEW_CORPUS_FILES"
     echo ""
     
-    # Check for crashes or leaks (both terminal output and log file)
-    if [ -d build/fuzz_artifacts ]; then
-        CRASH_COUNT=$(find build/fuzz_artifacts -name "*crash-*" 2>/dev/null | wc -l)
-        LEAK_COUNT=$(find build/fuzz_artifacts -name "*leak-*" 2>/dev/null | wc -l)
-        
-        if [ "$CRASH_COUNT" -gt 0 ] || [ "$LEAK_COUNT" -gt 0 ]; then
-            echo "Fuzzer found issues:"
-            if [ "$CRASH_COUNT" -gt 0 ]; then
-                echo "  Crashes: $CRASH_COUNT"
-                find build/fuzz_artifacts -name "*crash-*" -type f -ls 2>/dev/null | head -5
+    # Check this run's artifacts for failures (terminal output and log file).
+    # Only the top level counts: earlier runs' artifacts were moved to
+    # previous/ before fuzzing. libFuzzer names failures crash-, leak-,
+    # timeout- and oom-; slow-unit- files are informational and not counted.
+    count_artifacts() {
+        find build/fuzz_artifacts -maxdepth 1 -type f -name "*$1-*" 2>/dev/null | wc -l | tr -d ' '
+    }
+    CRASH_COUNT=$(count_artifacts crash)
+    LEAK_COUNT=$(count_artifacts leak)
+    TIMEOUT_COUNT=$(count_artifacts timeout)
+    OOM_COUNT=$(count_artifacts oom)
+    ISSUE_COUNT=$((CRASH_COUNT + LEAK_COUNT + TIMEOUT_COUNT + OOM_COUNT))
+
+    if [ "$PREVIOUS_ARTIFACT_COUNT" -gt 0 ]; then
+        echo "Not counted: $PREVIOUS_ARTIFACT_COUNT artifact(s) from earlier runs in build/fuzz_artifacts/previous/"
+        echo ""
+    fi
+
+    if [ "$ISSUE_COUNT" -gt 0 ]; then
+        echo "Fuzzer found issues:"
+        for kind in crash leak timeout oom; do
+            n=$(count_artifacts "$kind")
+            if [ "$n" -gt 0 ]; then
+                echo "  $kind: $n"
+                find build/fuzz_artifacts -maxdepth 1 -type f -name "*$kind-*" 2>/dev/null | head -5 | sed 's/^/    /' || true
             fi
-            if [ "$LEAK_COUNT" -gt 0 ]; then
-                echo "  Memory leaks: $LEAK_COUNT"
-                find build/fuzz_artifacts -name "*leak-*" -type f -ls 2>/dev/null | head -5
-            fi
-            
-            # Append summary to log file
-            {
-                echo ""
-                echo "=== CRASH/LEAK SUMMARY ==="
-                if [ "$CRASH_COUNT" -gt 0 ]; then
-                    echo "Crashes detected: $CRASH_COUNT"
-                    ls -la build/fuzz_artifacts/*crash-* 2>/dev/null
-                fi
-                if [ "$LEAK_COUNT" -gt 0 ]; then
-                    echo "Memory leaks detected: $LEAK_COUNT"
-                    ls -la build/fuzz_artifacts/*leak-* 2>/dev/null
-                fi
-                echo ""
-                echo "=== RESULTS SUMMARY ==="
-                echo "Crashes: $CRASH_COUNT"
-                echo "Memory Leaks: $LEAK_COUNT"
-                echo "Status: FAIL - Issues detected"
-            } >> "$FUZZ_LOG"
-            
-            exit 1
-        else
-            echo "No crashes or leaks detected!"
-            
-            # Append success summary to log file
-            {
-                echo ""
-                echo "=== RESULTS SUMMARY ==="
-                echo "Crashes: 0"
-                echo "Memory Leaks: 0"
-                echo "Status: PASS - No issues detected"
-            } >> "$FUZZ_LOG"
-        fi
-    else
-        echo "Fuzzing completed without issues!"
-        
-        # Append status to log file
+        done
+
+        # Append summary to log file
         {
             echo ""
+            echo "=== FAILURE ARTIFACTS ==="
+            find build/fuzz_artifacts -maxdepth 1 -type f \( -name "*crash-*" -o -name "*leak-*" \
+                -o -name "*timeout-*" -o -name "*oom-*" \) 2>/dev/null
+            echo ""
             echo "=== RESULTS SUMMARY ==="
-            echo "Status: PASS - No artifact directory created"
+            echo "Crashes: $CRASH_COUNT"
+            echo "Memory Leaks: $LEAK_COUNT"
+            echo "Timeouts: $TIMEOUT_COUNT"
+            echo "Out of memory: $OOM_COUNT"
+            echo "Status: FAIL - Issues detected"
         } >> "$FUZZ_LOG"
+
+        exit 1
     fi
-    
+
+    echo "No crashes, leaks, timeouts or out-of-memory errors detected!"
+    {
+        echo ""
+        echo "=== RESULTS SUMMARY ==="
+        echo "Crashes: 0"
+        echo "Memory Leaks: 0"
+        echo "Timeouts: 0"
+        echo "Out of memory: 0"
+        echo "Status: PASS - No issues detected"
+    } >> "$FUZZ_LOG"
+
     TOTAL_END_TIME=$(epoch_ms)
     TOTAL_ELAPSED_MS=$((TOTAL_END_TIME - BUILD_START_TIME))
     TOTAL_ELAPSED=$(format_elapsed_time "$TOTAL_ELAPSED_MS")

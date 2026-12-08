@@ -12,9 +12,19 @@ between two connected rooms, with progress saved automatically — no combat yet
 - GCC 15.2.0 or Clang (for compilation)
 - Raylib library
 - Unity test framework (for running tests)
-- Linux environment (tested on Linux)
+- Linux or macOS:
+  - **Linux**: use `compile.sh`
+  - **macOS** (Apple Silicon, Homebrew): use `compile-mac.sh`, which takes the same
+    options. Install dependencies with `brew install raylib gcc llvm` (`llvm` provides
+    the libFuzzer clang, clang-tidy, and scan-build); `brew install cppcheck` is
+    optional. Valgrind isn't available on Apple Silicon, so debug mode skips it
+    (AddressSanitizer covers memory errors). Debug mode prints a "Skipping" line for any
+    missing tool.
 
 ## Building
+
+The commands below use `compile.sh`; on macOS, run `compile-mac.sh` with the same
+options instead.
 
 ### Production Build
 
@@ -48,6 +58,11 @@ Compiles and runs the unit test suite using Unity framework.
 ```
 
 Runs coverage-guided fuzz testing on all game components using libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer.
+
+Inputs that cause a crash, leak, timeout or out-of-memory error are saved to
+`build/fuzz_artifacts/`, and any of them makes the run fail. At the start of each run,
+artifacts from earlier runs are moved to `build/fuzz_artifacts/previous/` (kept for
+reproducing old failures, but not counted again).
 
 ### Clean Build
 
@@ -96,17 +111,17 @@ purple/
 │                             # parsing, data directory, atomic (crash-safe) file writes
 ├── actor.c/h                # Actor movement and tile collision resolution
 ├── tilemap.c/h              # Tile map parsing, tile/box collision, warp/NPC/item queries
-├── dialogue.c/h              # Dialogue script parsing
-├── savegame.c/h              # Save-game persistence (room, spawn tile, collected items)
+├── dialogue.c/h             # Dialogue script parsing
+├── savegame.c/h             # Save-game persistence (room, spawn tile, collected items)
 ├── leaderboard.c/h          # Leaderboard persistence and sorting (dormant: not
 │                             # currently used by main.c; kept in case a future win
 │                             # condition wants a "fastest completion" leaderboard again)
 ├── resource.c/h             # Resource file discovery with fallback paths
-├── compile.sh               # Build script with multiple modes (production/debug/test/fuzz)
-├── .github/
-│   └── copilot-instructions.md  # GitHub Copilot configuration
+├── compile.sh               # Linux build script (production/debug/test/fuzz modes)
+├── compile-mac.sh           # macOS (Homebrew) build script, same modes
+├── .clang-tidy              # clang-tidy checks and the project headers it lints
 ├── fuzz/
-│   ├── corpus/              # Persistent fuzzing corpus (test cases)
+│   ├── corpus/              # Fuzzing corpus, kept between runs (local only, git-ignored)
 │   ├── fuzz_actor_move.c          # Actor movement/collision fuzzer
 │   ├── fuzz_actor_animation.c     # Actor walk-cycle animation fuzzer
 │   ├── fuzz_tilemap_parse.c       # Tile map file parser fuzzer (incl. WARPS/NPCS)
@@ -121,8 +136,8 @@ purple/
 │   └── test.c               # Unit tests (Unity framework)
 ├── resources/
 │   ├── maps/                # Tile map files (custom text format)
-│   ├── dialogue/             # Dialogue scripts (custom text format)
-│   ├── sprites/              # Sprite sheets (currently a generated placeholder)
+│   ├── dialogue/            # Dialogue scripts (custom text format)
+│   ├── sprites/             # Sprite sheets (currently a generated placeholder)
 │   ├── orbitron/            # Orbitron variable font files
 │   ├── RAY-LICENSE.txt      # Raylib license
 │   ├── UNITY-LICENSE.txt    # Unity test framework license
@@ -131,7 +146,8 @@ purple/
 │   ├── main                 # Production binary
 │   ├── test_runner          # Test suite binary
 │   ├── fuzz_*               # Fuzzing binaries (10 targets)
-│   └── fuzz_artifacts/      # Crash and leak reports from fuzzing
+│   └── fuzz_artifacts/      # Failing fuzz inputs from the latest run (older
+│                             # runs' inputs in previous/)
 └── logs/                    # Debug analysis logs (ASAN, UBSan, Valgrind, etc.)
 ```
 
@@ -139,13 +155,14 @@ purple/
 
 ### Unit Tests
 
-The project includes unit tests covering:
+The project includes 234 unit tests covering:
 
 - Actor movement, tile collision resolution, and walk-cycle animation
 - Tile map parsing, including the `WARPS` (room transition), `NPCS`, and `ITEMS` sections
   (valid and malformed input)
 - Dialogue script parsing (valid and malformed input)
 - Save-game persistence (valid and malformed input)
+- Shared file helpers (line reading, strict number/field parsing, atomic writes)
 - Leaderboard sorting and persistence (dormant module, still fully tested)
 - Resource file discovery
 - NaN/Inf handling and sanitization
@@ -206,7 +223,11 @@ stored data at `$HOME/.purple/leaderboard.txt` and tracked:
 - Winner type (P = Player, A = AI)
 - Time to win (in seconds)
 
-Only the 10 fastest wins are kept, sorted by completion time.
+Only the 10 fastest wins are kept, sorted by completion time. The file is one
+`seconds;winner;initials` line per entry, parsed as strictly as the save file:
+malformed or overlong lines are skipped, and initials containing `;` or a line break are
+refused when added. The `winner` field is a Pong leftover and will need rethinking if
+the leaderboard is brought back.
 
 ## Credits
 
