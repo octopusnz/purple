@@ -18,9 +18,8 @@ void MoveActor(Actor *actor, float dx, float dy, const TileMap *map, float tileS
 {
     if (!actor) return;
 
-    // Guard against a pre-existing non-finite position, matching the same
-    // guard in ball.c's UpdateBallPosition / paddle.c's UpdatePaddlePosition:
-    // ordered comparisons with NaN always return false, which would let a
+    // Guard against a pre-existing non-finite position: ordered comparisons
+    // with NaN always return false, which would let a
     // NaN/Inf position silently bypass every collision check below and
     // persist forever (dx/dy of 0 never touches that axis to "fix" it).
     if (!isfinite(actor->position.x)) actor->position.x = 0.0f;

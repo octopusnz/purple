@@ -90,6 +90,8 @@ After building, run the game:
 ```text
 purple/
 ├── main.c                   # Game loop and rendering
+├── game.c/h                 # Window-independent game rules (spawn placement, camera
+│                             # clamping, facing/tile helpers, warp triggering)
 ├── actor.c/h                # Actor movement and tile collision resolution
 ├── tilemap.c/h              # Tile map parsing, tile/box collision, warp/NPC/item queries
 ├── dialogue.c/h              # Dialogue script parsing

@@ -11,14 +11,13 @@
 #include <stdio.h>
 #include "actor.h"
 #include "dialogue.h"
+#include "game.h"
 #include "savegame.h"
 #include "tilemap.h"
 #include "resource.h"
 
 #define SCREEN_WIDTH 1200
 #define SCREEN_HEIGHT 600
-#define TILE_SIZE 32.0f
-#define PLAYER_SIZE 24.0f
 #define PLAYER_SPEED 3.0f
 #define SPRITE_FRAME_SIZE 32.0f
 #define FADE_DURATION 0.25f
@@ -101,57 +100,6 @@ static void DrawActorSprite(const Actor *actor, Texture2D texture, Color tint)
     DrawTextureRec(texture, src, dest, tint);
 }
 
-// Clamp a camera target to the map's pixel bounds so the view never shows
-// outside the map. On an axis where the map is smaller than the screen,
-// center on that axis instead of clamping (keeps this correct for rooms
-// smaller than the viewport, even though room1.map is larger on both axes).
-static Vector2 ClampCameraTarget(Vector2 target, float mapWidthPx, float mapHeightPx,
-                                  int screenWidth, int screenHeight)
-{
-    float halfW = (float)screenWidth / 2.0f;
-    float halfH = (float)screenHeight / 2.0f;
-
-    if (mapWidthPx <= (float)screenWidth) {
-        target.x = mapWidthPx / 2.0f;
-    } else {
-        if (target.x < halfW) target.x = halfW;
-        if (target.x > mapWidthPx - halfW) target.x = mapWidthPx - halfW;
-    }
-
-    if (mapHeightPx <= (float)screenHeight) {
-        target.y = mapHeightPx / 2.0f;
-    } else {
-        if (target.y < halfH) target.y = halfH;
-        if (target.y > mapHeightPx - halfH) target.y = mapHeightPx - halfH;
-    }
-
-    return target;
-}
-
-// World-space position that centers a PLAYER_SIZE actor within tile
-// (tileX, tileY). Used for the initial spawn, warp arrivals, and NPCs.
-static Vector2 TileSpawnPosition(int tileX, int tileY)
-{
-    return (Vector2){
-        (float)tileX * TILE_SIZE + (TILE_SIZE - PLAYER_SIZE) / 2.0f,
-        (float)tileY * TILE_SIZE + (TILE_SIZE - PLAYER_SIZE) / 2.0f
-    };
-}
-
-// Tile offset one step in front of a facing direction (matches the
-// Direction enum order: DOWN, UP, LEFT, RIGHT).
-static void FacingTileOffset(Direction facing, int *dx, int *dy)
-{
-    *dx = 0;
-    *dy = 0;
-    switch (facing) {
-        case DIR_UP:    *dy = -1; break;
-        case DIR_DOWN:  *dy = 1;  break;
-        case DIR_LEFT:  *dx = -1; break;
-        case DIR_RIGHT: *dx = 1;  break;
-    }
-}
-
 // Rebuild the stationary NPC actor list from a freshly loaded map's static
 // NPC data. NPCs don't move or animate this phase, so this only needs to
 // run once per map load (initial load and every completed transition).
@@ -212,9 +160,18 @@ int main(void)
         // SaveSaveGame doesn't keep pointing at it -- collected items (if
         // any) are preserved, only the room/spawn reference is healed.
         snprintf(save.mapPath, sizeof(save.mapPath), "%s", DEFAULT_MAP_PATH);
-        save.spawnTileX = spawnTileX;
-        save.spawnTileY = spawnTileY;
     }
+
+    // A spawn outside the map or overlapping a solid tile would leave the
+    // player permanently stuck (every move collides), so a stale or corrupt
+    // save's spawn is replaced with a walkable one rather than trusted.
+    if (!ResolveSpawnTile(&map, &spawnTileX, &spawnTileY)) {
+        fprintf(stderr, "Map has no walkable spawn tile: %s\n", save.mapPath);
+        CloseWindow();
+        return 1;
+    }
+    save.spawnTileX = spawnTileX;
+    save.spawnTileY = spawnTileY;
 
     // DrawActorSprite falls back to a placeholder box if this fails to load
     // (texture.id == 0), so a missing/bad asset doesn't crash the game.
@@ -266,6 +223,12 @@ int main(void)
     Dialogue activeDialogue;
     int dialogueLine = 0;
 
+    // The tile the player occupied last exploring frame. Warps fire only on
+    // entering a trigger tile (see WarpTriggeredOnEnter), so starting here
+    // means spawning on a warp tile doesn't immediately warp.
+    int lastTileX = spawnTileX;
+    int lastTileY = spawnTileY;
+
     // Main game loop
     while (!WindowShouldClose())
     {
@@ -290,8 +253,9 @@ int main(void)
             MoveActor(&player, dx, dy, &map, TILE_SIZE);
             UpdateActorAnimation(&player, dx != 0.0f || dy != 0.0f, GetFrameTime());
 
-            int playerTileX = (int)((player.position.x + player.width / 2.0f) / TILE_SIZE);
-            int playerTileY = (int)((player.position.y + player.height / 2.0f) / TILE_SIZE);
+            int playerTileX = 0;
+            int playerTileY = 0;
+            ActorCenterTile(&player, &playerTileX, &playerTileY);
 
             if (IsKeyPressed(KEY_INTERACT)) {
                 int fdx, fdy;
@@ -326,14 +290,21 @@ int main(void)
             // Guarded by gameState rather than "else if": an item pickup this
             // frame (above) may have already switched to STATE_DIALOGUE, and
             // a warp on the same tile must not immediately clobber that.
-            const Warp *warp = FindWarpAt(&map, playerTileX, playerTileY);
-            if (warp && gameState == STATE_EXPLORING) {
-                snprintf(pendingMapPath, sizeof(pendingMapPath), "%s", warp->destMap);
-                pendingSpawnTileX = warp->destTileX;
-                pendingSpawnTileY = warp->destTileY;
-                gameState = STATE_TRANSITIONING;
-                fadingOut = 1;
-                fadeTimer = 0.0f;
+            // lastTile is only advanced while still exploring, so a warp
+            // deferred by that dialogue still fires once it closes.
+            if (gameState == STATE_EXPLORING) {
+                const Warp *warp = WarpTriggeredOnEnter(&map, lastTileX, lastTileY,
+                                                        playerTileX, playerTileY);
+                lastTileX = playerTileX;
+                lastTileY = playerTileY;
+                if (warp) {
+                    snprintf(pendingMapPath, sizeof(pendingMapPath), "%s", warp->destMap);
+                    pendingSpawnTileX = warp->destTileX;
+                    pendingSpawnTileY = warp->destTileY;
+                    gameState = STATE_TRANSITIONING;
+                    fadingOut = 1;
+                    fadeTimer = 0.0f;
+                }
             }
         } else if (gameState == STATE_TRANSITIONING) {
             // Input/movement are frozen until the fade completes.
@@ -341,11 +312,18 @@ int main(void)
             if (fadingOut && fadeTimer >= FADE_DURATION) {
                 const char *destPath = FindResourceFile(pendingMapPath);
                 TileMap newMap;
-                if (LoadTileMap(&newMap, destPath)) {
+                // A warp's destination tile isn't checked against the
+                // destination map at parse time, so resolve it here: an
+                // out-of-bounds or solid arrival tile would otherwise leave
+                // the player permanently stuck.
+                if (LoadTileMap(&newMap, destPath) &&
+                    ResolveSpawnTile(&newMap, &pendingSpawnTileX, &pendingSpawnTileY)) {
                     map = newMap;
                     mapWidthPx = (float)map.width * TILE_SIZE;
                     mapHeightPx = (float)map.height * TILE_SIZE;
                     player.position = TileSpawnPosition(pendingSpawnTileX, pendingSpawnTileY);
+                    lastTileX = pendingSpawnTileX;
+                    lastTileY = pendingSpawnTileY;
                     npcActorCount = BuildNpcActors(&map, npcActors);
                     // Keep the save's resume point current.
                     snprintf(save.mapPath, sizeof(save.mapPath), "%s", pendingMapPath);
@@ -355,6 +333,9 @@ int main(void)
                 } else {
                     // Bad destMap: stay on the current (still-valid) map rather
                     // than crashing or leaving the screen permanently black.
+                    // The player is still on the warp tile, but lastTile
+                    // already matches it, so it won't re-fire until they
+                    // step off and back on (no endless fade loop).
                     fprintf(stderr, "Failed to load map: %s\n", pendingMapPath);
                 }
                 fadingOut = 0;

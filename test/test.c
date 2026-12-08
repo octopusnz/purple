@@ -14,6 +14,7 @@
 #include <raylib/raylib.h>
 #include "../actor.h"
 #include "../dialogue.h"
+#include "../game.h"
 #include "../leaderboard.h"
 #include "../resource.h"
 #include "../savegame.h"
@@ -23,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <ftw.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -37,12 +39,56 @@
 // Forward declarations
 const char* find_resource_directory(void);
 
+// ---- Per-test environment isolation ----
+// setUp snapshots HOME and the working directory into owned buffers (never
+// holding a getenv() pointer across setenv(), which POSIX doesn't guarantee
+// stays valid -- CERT ENV34-C), and tearDown restores both. Because Unity
+// runs tearDown even after a failed assertion longjmps out of a test, a
+// failing test can no longer leak its temp HOME/cwd into every later test.
+// Temp directories made via MakeTempDir are removed in tearDown too, so test
+// runs no longer accumulate /tmp/purple* directories.
+#define MAX_TRACKED_TEMP_DIRS 16
+static char g_savedHome[512];
+static int  g_hadHome;
+static char g_savedCwd[1024];
+static int  g_hadCwd;
+static char g_tempDirs[MAX_TRACKED_TEMP_DIRS][64];
+static int  g_tempDirCount;
+
+// mkdtemp() wrapper that records the directory for removal in tearDown.
+static char* MakeTempDir(char *tmpl) {
+    char *dir = mkdtemp(tmpl);
+    if (dir && g_tempDirCount < MAX_TRACKED_TEMP_DIRS) {
+        snprintf(g_tempDirs[g_tempDirCount++], sizeof(g_tempDirs[0]), "%s", dir);
+    }
+    return dir;
+}
+
+static int RemoveTreeEntry(const char *path, const struct stat *sb, int flag, struct FTW *ftwbuf) {
+    (void)sb; (void)flag; (void)ftwbuf;
+    // Best-effort: a test may leave a directory read-only (permission-failure
+    // tests restore it themselves, but only if they reach that line).
+    chmod(path, 0700);
+    remove(path);
+    return 0;
+}
+
 void setUp(void) {
-    // Setup code runs before each test
+    const char *home = getenv("HOME");
+    g_hadHome = (home != NULL);
+    if (g_hadHome) snprintf(g_savedHome, sizeof(g_savedHome), "%s", home);
+    g_hadCwd = (getcwd(g_savedCwd, sizeof(g_savedCwd)) != NULL);
+    g_tempDirCount = 0;
 }
 
 void tearDown(void) {
-    // Cleanup code runs after each test
+    if (g_hadHome) setenv("HOME", g_savedHome, 1);
+    else unsetenv("HOME");
+    if (g_hadCwd) (void)chdir(g_savedCwd);
+    for (int i = 0; i < g_tempDirCount; ++i) {
+        nftw(g_tempDirs[i], RemoveTreeEntry, 8, FTW_DEPTH | FTW_PHYS);
+    }
+    g_tempDirCount = 0;
 }
 
 // Font file tests
@@ -105,7 +151,7 @@ void test_FindResourceDirectory_FallsBackWhenNoneFound(void) {
 
     char tempDir[64];
     snprintf(tempDir, sizeof(tempDir), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempDir)) {
+    if (!MakeTempDir(tempDir)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
 
@@ -222,7 +268,7 @@ static const char* WriteTempMapFile(const char *content) {
     static char path[160];
     char tempDir[64];
     snprintf(tempDir, sizeof(tempDir), "/tmp/purpletilemapXXXXXX");
-    if (!mkdtemp(tempDir)) return NULL;
+    if (!MakeTempDir(tempDir)) return NULL;
     snprintf(path, sizeof(path), "%s/test.map", tempDir);
     FILE *fp = fopen(path, "w");
     if (!fp) return NULL;
@@ -645,7 +691,7 @@ static const char* WriteTempDialogueFile(const char *content) {
     static char path[160];
     char tempDir[64];
     snprintf(tempDir, sizeof(tempDir), "/tmp/purpledialogueXXXXXX");
-    if (!mkdtemp(tempDir)) return NULL;
+    if (!MakeTempDir(tempDir)) return NULL;
     snprintf(path, sizeof(path), "%s/test.txt", tempDir);
     FILE *fp = fopen(path, "w");
     if (!fp) return NULL;
@@ -762,28 +808,25 @@ void test_AddSaveGameItem_NullNameDoesNotCrash(void) {
 void test_LoadSaveGame_NoFileReturnsEmpty(void) {
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     SaveGame save;
     LoadSaveGame(&save);
     TEST_ASSERT_EQUAL_STRING("", save.mapPath);
     TEST_ASSERT_EQUAL_INT(0, save.itemCount);
 
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 void test_SaveAndLoadSaveGame_RoundTrips(void) {
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     SaveGame save = {0};
     snprintf(save.mapPath, sizeof(save.mapPath), "maps/room1.map");
@@ -803,7 +846,6 @@ void test_SaveAndLoadSaveGame_RoundTrips(void) {
     TEST_ASSERT_TRUE(SaveGameHasItem(&loaded, 7));
     TEST_ASSERT_FALSE(SaveGameHasItem(&loaded, 99));
 
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 void test_AddSaveGameItem_IgnoresDuplicate(void) {
@@ -831,11 +873,10 @@ void test_AddSaveGameItem_IgnoresWhenFull(void) {
 void test_LoadSaveGame_SkipsMalformedItemLine(void) {
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     char purpleDir[128];
     snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
@@ -855,17 +896,15 @@ void test_LoadSaveGame_SkipsMalformedItemLine(void) {
     TEST_ASSERT_EQUAL_INT(1, save.itemCount);
     TEST_ASSERT_TRUE(SaveGameHasItem(&save, 7));
 
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 void test_LoadSaveGame_MalformedFirstLineMeansNoSave(void) {
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     char purpleDir[128];
     snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
@@ -883,7 +922,6 @@ void test_LoadSaveGame_MalformedFirstLineMeansNoSave(void) {
     TEST_ASSERT_EQUAL_STRING("", save.mapPath);
     TEST_ASSERT_EQUAL_INT(0, save.itemCount);
 
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 // ==================== Actor Tests ====================
@@ -1080,11 +1118,10 @@ void test_LoadLeaderboard_WithNullPointer(void) {
 void test_LoadLeaderboard_NonexistentFile(void) {
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     Leaderboard lb = {0};
     lb.count = 99;  // Set to non-zero
@@ -1092,8 +1129,6 @@ void test_LoadLeaderboard_NonexistentFile(void) {
     
     TEST_ASSERT_EQUAL_UINT32(0, lb.count);  // Should reset to 0
     
-    // Restore HOME
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 void test_SaveLeaderboard_WithNullPointer(void) {
@@ -1114,7 +1149,7 @@ void test_SaveLeaderboard_FailsGracefullyWhenDirUnwritable(void) {
 
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
     // Read+execute only: EnsureDirExists' mkdir(".purple") and any fopen
@@ -1149,11 +1184,10 @@ void test_SaveLeaderboard_FailsGracefullyWhenDirUnwritable(void) {
 void test_SaveLeaderboard_EmptyLeaderboard(void) {
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     Leaderboard lb = {0};
     SaveLeaderboard(&lb);
@@ -1162,8 +1196,6 @@ void test_SaveLeaderboard_EmptyLeaderboard(void) {
     LoadLeaderboard(&loaded);
     TEST_ASSERT_EQUAL_UINT32(0, loaded.count);
     
-    // Restore HOME
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 void test_AddLeaderboardEntry_UppercasesAndStores(void) {
@@ -1208,11 +1240,10 @@ void test_AddLeaderboardEntry_IgnoresSlowerThanWorst(void) {
 void test_SaveAndLoadLeaderboard_PersistsSorted(void) {
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     Leaderboard lb = {0};
     AddLeaderboardEntry(&lb, "CCC", 'P', 30.0f);
@@ -1229,8 +1260,6 @@ void test_SaveAndLoadLeaderboard_PersistsSorted(void) {
     TEST_ASSERT_EQUAL_STRING_LEN("DDD", loaded.entries[0].initials, 3);
     TEST_ASSERT_EQUAL_FLOAT(30.0f, loaded.entries[loaded.count - 1].seconds);
     
-    // Restore HOME
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 void test_AddLeaderboardEntry_ZeroTime(void) {
@@ -1309,11 +1338,10 @@ void test_AddLeaderboardEntry_SpecialCharacters(void) {
 void test_LoadLeaderboard_IgnoresEntriesBeyondMax(void) {
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     char purpleDir[128];
     snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
@@ -1334,7 +1362,6 @@ void test_LoadLeaderboard_IgnoresEntriesBeyondMax(void) {
     // Must never exceed the max even though the file has more lines
     TEST_ASSERT_EQUAL_UINT32(LEADERBOARD_MAX_ENTRIES, lb.count);
 
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 void test_LoadLeaderboard_RejectsNaNSeconds(void) {
@@ -1344,11 +1371,10 @@ void test_LoadLeaderboard_RejectsNaNSeconds(void) {
     // than store it.
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     char purpleDir[128];
     snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
@@ -1369,7 +1395,6 @@ void test_LoadLeaderboard_RejectsNaNSeconds(void) {
     TEST_ASSERT_FLOAT_IS_NOT_NAN(lb.entries[0].seconds);
     TEST_ASSERT_EQUAL_FLOAT(5.000f, lb.entries[0].seconds);
 
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 void test_LoadLeaderboard_RejectsNegativeSeconds(void) {
@@ -1377,11 +1402,10 @@ void test_LoadLeaderboard_RejectsNegativeSeconds(void) {
     // is not a valid result and must be filtered at load time.
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     char purpleDir[128];
     snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
@@ -1401,7 +1425,6 @@ void test_LoadLeaderboard_RejectsNegativeSeconds(void) {
     TEST_ASSERT_EQUAL_UINT32(1, lb.count);
     TEST_ASSERT_EQUAL_FLOAT(5.000f, lb.entries[0].seconds);
 
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 void test_LoadLeaderboard_DefaultsUnknownWinnerToPlayer(void) {
@@ -1410,11 +1433,10 @@ void test_LoadLeaderboard_DefaultsUnknownWinnerToPlayer(void) {
     // that later code (which only branches on 'P' vs not) could misrender.
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     char purpleDir[128];
     snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
@@ -1433,7 +1455,6 @@ void test_LoadLeaderboard_DefaultsUnknownWinnerToPlayer(void) {
     TEST_ASSERT_EQUAL_UINT32(1, lb.count);
     TEST_ASSERT_EQUAL_CHAR('P', lb.entries[0].winner);
 
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 void test_LoadLeaderboard_SkipsMalformedLine(void) {
@@ -1443,11 +1464,10 @@ void test_LoadLeaderboard_SkipsMalformedLine(void) {
     // 3 conversions and must skip the line rather than store a partial entry.
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     char purpleDir[128];
     snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
@@ -1467,7 +1487,6 @@ void test_LoadLeaderboard_SkipsMalformedLine(void) {
     TEST_ASSERT_EQUAL_UINT32(1, lb.count);
     TEST_ASSERT_EQUAL_FLOAT(6.000f, lb.entries[0].seconds);
 
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 void test_LoadLeaderboard_TruncatesOversizedLine(void) {
@@ -1477,11 +1496,10 @@ void test_LoadLeaderboard_TruncatesOversizedLine(void) {
     // the parser must not desync or crash for the valid entry that follows.
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     char purpleDir[128];
     snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
@@ -1502,7 +1520,6 @@ void test_LoadLeaderboard_TruncatesOversizedLine(void) {
     TEST_ASSERT_EQUAL_UINT32(1, lb.count);
     TEST_ASSERT_EQUAL_FLOAT(5.000f, lb.entries[0].seconds);
 
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 void test_LoadLeaderboard_ShortInitialsPadded(void) {
@@ -1516,7 +1533,7 @@ void test_LoadLeaderboard_ShortInitialsPadded(void) {
     // initials is always the last field printed).
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
     // Snapshot HOME into a local buffer rather than holding the getenv()
@@ -1562,7 +1579,7 @@ void test_SaveAndLoadLeaderboard_FallsBackToCwdWhenHomeUnset(void) {
 
     char tempDir[64];
     snprintf(tempDir, sizeof(tempDir), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempDir)) {
+    if (!MakeTempDir(tempDir)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
     TEST_ASSERT_EQUAL_INT(0, chdir(tempDir));
@@ -1600,11 +1617,10 @@ void test_SaveAndLoadLeaderboard_FallsBackToCwdWhenHomeUnset(void) {
 void test_SaveAndLoadLeaderboard_PreservesPlayerWinner(void) {
     char tempHome[64];
     snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!mkdtemp(tempHome)) {
+    if (!MakeTempDir(tempHome)) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    const char *oldHome = getenv("HOME");
-    setenv("HOME", tempHome, 1);
+    setenv("HOME", tempHome, 1);  // restored by tearDown
 
     Leaderboard lb = {0};
     AddLeaderboardEntry(&lb, "XYZ", 'P', 42.5f);
@@ -1618,7 +1634,6 @@ void test_SaveAndLoadLeaderboard_PreservesPlayerWinner(void) {
     TEST_ASSERT_EQUAL_STRING_LEN("XYZ", loaded.entries[0].initials, 3);
     TEST_ASSERT_FLOAT_WITHIN(0.001f, 42.5f, loaded.entries[0].seconds);
 
-    if (oldHome) setenv("HOME", oldHome, 1);
 }
 
 void test_AddLeaderboardEntry_MaintainsSortAfterMultipleAdds(void) {
@@ -1634,6 +1649,700 @@ void test_AddLeaderboardEntry_MaintainsSortAfterMultipleAdds(void) {
         TEST_ASSERT_LESS_OR_EQUAL(lb.entries[i].seconds, lb.entries[i-1].seconds);
     }
     TEST_ASSERT_EQUAL_FLOAT(10.0f, lb.entries[0].seconds);
+}
+
+// ==================== Coverage additions ====================
+
+// ---- BoxCollidesTileMap: tile-boundary edges and guard paths ----
+
+void test_BoxCollidesTileMap_FlushRightOfWallAtLargeCoordsDoesNotCollide(void) {
+    // Regression: the far edge used to be nudged by 0.000001f, which float
+    // rounding swallows at ordinary world coordinates (256.0f - 1e-6f ==
+    // 256.0f), so a box merely touching a wall counted as inside it.
+    // Row 2: col 7 walkable, col 8 solid. Box spans x 232..256 exactly.
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle box = { 232.0f, 68.0f, 24.0f, 24.0f };
+    TEST_ASSERT_FALSE(BoxCollidesTileMap(&map, box, 32.0f));
+}
+
+void test_BoxCollidesTileMap_FlushAboveWallAtLargeCoordsDoesNotCollide(void) {
+    // Column 1: rows 3-4 walkable, row 5 solid. Box spans y 136..160 exactly.
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle box = { 36.0f, 136.0f, 24.0f, 24.0f };
+    TEST_ASSERT_FALSE(BoxCollidesTileMap(&map, box, 32.0f));
+}
+
+void test_BoxCollidesTileMap_OnePixelIntoWallCollides(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle right = { 233.0f, 68.0f, 24.0f, 24.0f };   // x 233..257, into col 8
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, right, 32.0f));
+    Rectangle down = { 36.0f, 137.0f, 24.0f, 24.0f };    // y 137..161, into row 5
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, down, 32.0f));
+}
+
+void test_BoxCollidesTileMap_FlushWithMapEdgeIsInBounds(void) {
+    // Col 9 / row 7 are walkable; a box ending exactly at the map's right or
+    // bottom edge is still inside the map.
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle box = { 296.0f, 232.0f, 24.0f, 24.0f };    // ends at 320, 256
+    TEST_ASSERT_FALSE(BoxCollidesTileMap(&map, box, 32.0f));
+}
+
+void test_BoxCollidesTileMap_OutsideMapIsSolid(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle left = { -1.0f, 0.0f, 8.0f, 8.0f };
+    Rectangle top = { 0.0f, -1.0f, 8.0f, 8.0f };
+    Rectangle right = { 313.0f, 0.0f, 8.0f, 8.0f };      // ends at 321 > 320
+    Rectangle bottom = { 0.0f, 249.0f, 8.0f, 8.0f };     // ends at 257 > 256
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, left, 32.0f));
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, top, 32.0f));
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, right, 32.0f));
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, bottom, 32.0f));
+}
+
+void test_BoxCollidesTileMap_ZeroSizeBoxChecksItsTile(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle walkable = { 4.0f * 32.0f + 5.0f, 3.0f * 32.0f + 5.0f, 0.0f, 0.0f };
+    Rectangle solid = { 1.0f * 32.0f + 5.0f, 1.0f * 32.0f + 5.0f, 0.0f, 0.0f };
+    TEST_ASSERT_FALSE(BoxCollidesTileMap(&map, walkable, 32.0f));
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, solid, 32.0f));
+}
+
+void test_BoxCollidesTileMap_NegativeSizeIsSolid(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle negW = { 8.0f, 8.0f, -4.0f, 8.0f };
+    Rectangle negH = { 8.0f, 8.0f, 8.0f, -4.0f };
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, negW, 32.0f));
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, negH, 32.0f));
+}
+
+void test_BoxCollidesTileMap_InvalidTileSizeIsSolid(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle box = { 8.0f, 8.0f, 8.0f, 8.0f };
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, box, 0.0f));
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, box, -32.0f));
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, box, NAN));
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, box, INFINITY));
+}
+
+void test_BoxCollidesTileMap_NonFiniteSizeIsSolid(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle nanW = { 8.0f, 8.0f, NAN, 8.0f };
+    Rectangle infH = { 8.0f, 8.0f, 8.0f, INFINITY };
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, nanW, 32.0f));
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, infH, 32.0f));
+}
+
+void test_BoxCollidesTileMap_OverflowingEdgeIsSolid(void) {
+    // Finite x and width whose sum overflows to +Inf.
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    Rectangle box = { FLT_MAX, 0.0f, FLT_MAX, 8.0f };
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(&map, box, 32.0f));
+}
+
+void test_BoxCollidesTileMap_NullMapIsSolid(void) {
+    Rectangle box = { 0.0f, 0.0f, 8.0f, 8.0f };
+    TEST_ASSERT_TRUE(BoxCollidesTileMap(NULL, box, 32.0f));
+}
+
+// ---- LoadTileMap: previously untaken rejection/acceptance branches ----
+
+// Minimal valid 2x1 map body after the header; tests splice sections in.
+#define MAP_2X1_GRID "TILES\n0,0\nCOLLISION\n0,0\n"
+
+void test_LoadTileMap_AcceptsCrlfLineEndings(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\r\nHEIGHT 1\r\nTILES\r\n0,3\r\nCOLLISION\r\n0,1\r\n"
+        "WARPS\r\n0\r\nNPCS\r\n0\r\nITEMS\r\n0\r\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(2, map.width);
+    TEST_ASSERT_EQUAL_UINT8(3, map.tiles[0][1]);
+    TEST_ASSERT_EQUAL_UINT8(1, map.collision[0][1]);
+}
+
+void test_LoadTileMap_AcceptsWhitespaceAroundCells(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 3\nHEIGHT 1\nTILES\n 1 ,\t2 , 3\t\nCOLLISION\n0,0,0\n"
+        "WARPS\n0\nNPCS\n0\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_UINT8(1, map.tiles[0][0]);
+    TEST_ASSERT_EQUAL_UINT8(3, map.tiles[0][2]);
+}
+
+void test_LoadTileMap_RejectsBadHeightLine(void) {
+    const char *path = WriteTempMapFile("WIDTH 2\nNOTHEIGHT 1\n" MAP_2X1_GRID);
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsZeroAndOversizedHeight(void) {
+    TileMap map;
+    const char *path = WriteTempMapFile("WIDTH 2\nHEIGHT 0\n" MAP_2X1_GRID);
+    TEST_ASSERT_NOT_NULL(path);
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+    path = WriteTempMapFile("WIDTH 2\nHEIGHT 65\n" MAP_2X1_GRID);
+    TEST_ASSERT_NOT_NULL(path);
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsMissingHeightLine(void) {
+    const char *path = WriteTempMapFile("WIDTH 2\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsMissingCollisionMarker(void) {
+    const char *path = WriteTempMapFile("WIDTH 2\nHEIGHT 1\nTILES\n0,0\nNOTCOLLISION\n0,0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(0, map.width);
+}
+
+void test_LoadTileMap_RejectsTruncatedCollisionSection(void) {
+    const char *path = WriteTempMapFile("WIDTH 2\nHEIGHT 2\nTILES\n0,0\n0,0\nCOLLISION\n0,0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsNegativeCellValue(void) {
+    const char *path = WriteTempMapFile("WIDTH 2\nHEIGHT 1\nTILES\n0,-1\nCOLLISION\n0,0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsTileValueOver255(void) {
+    const char *path = WriteTempMapFile("WIDTH 2\nHEIGHT 1\nTILES\n0,256\nCOLLISION\n0,0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsTrailingGarbageAfterRow(void) {
+    const char *path = WriteTempMapFile("WIDTH 2\nHEIGHT 1\nTILES\n0,0x\nCOLLISION\n0,0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsMissingSectionCounts(void) {
+    TileMap map;
+    const char *path = WriteTempMapFile("WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+    path = WriteTempMapFile("WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\n0\nNPCS\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+    path = WriteTempMapFile("WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\n0\nNPCS\n0\nITEMS\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsNonNumericSectionCount(void) {
+    const char *path = WriteTempMapFile("WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\nmany\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsMissingEntryLines(void) {
+    TileMap map;
+    const char *path = WriteTempMapFile("WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\n1\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+    path = WriteTempMapFile("WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\n0\nNPCS\n1\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+    path = WriteTempMapFile("WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\n0\nNPCS\n0\nITEMS\n1\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsNegativeWarpFields(void) {
+    static const char *const warps[] = {
+        "-1,0,maps/a.map,0,0", "0,-1,maps/a.map,0,0",
+        "0,0,maps/a.map,-1,0", "0,0,maps/a.map,0,-1",
+    };
+    for (size_t i = 0; i < sizeof(warps) / sizeof(warps[0]); ++i) {
+        char content[256];
+        snprintf(content, sizeof(content),
+                 "WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\n1\n%s\nNPCS\n0\nITEMS\n0\n", warps[i]);
+        const char *path = WriteTempMapFile(content);
+        TEST_ASSERT_NOT_NULL(path);
+        TileMap map;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, LoadTileMap(&map, path), warps[i]);
+    }
+}
+
+void test_LoadTileMap_RejectsWarpTriggerYOutOfBounds(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\n1\n0,1,maps/a.map,0,0\nNPCS\n0\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsNegativeNpcCoordinates(void) {
+    TileMap map;
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\n0\nNPCS\n1\n-1,0,d.txt\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+    path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\n0\nNPCS\n1\n0,-1,d.txt\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsNpcTileYOutOfBounds(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\n0\nNPCS\n1\n0,1,d.txt\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+void test_LoadTileMap_RejectsNegativeItemFields(void) {
+    static const char *const items[] = { "-1,0,1,Key", "0,-1,1,Key", "0,0,-1,Key" };
+    for (size_t i = 0; i < sizeof(items) / sizeof(items[0]); ++i) {
+        char content[256];
+        snprintf(content, sizeof(content),
+                 "WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\n0\nNPCS\n0\nITEMS\n1\n%s\n", items[i]);
+        const char *path = WriteTempMapFile(content);
+        TEST_ASSERT_NOT_NULL(path);
+        TileMap map;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, LoadTileMap(&map, path), items[i]);
+    }
+}
+
+void test_LoadTileMap_RejectsItemTileYOutOfBounds(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\n" MAP_2X1_GRID "WARPS\n0\nNPCS\n0\nITEMS\n1\n0,1,1,Key\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
+}
+
+// ---- Find*At with several entries ----
+
+static int LoadMultiEntryMap(TileMap *map) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 4\nHEIGHT 4\nTILES\n0,0,0,0\n0,0,0,0\n0,0,0,0\n0,0,0,0\n"
+        "COLLISION\n0,0,0,0\n0,0,0,0\n0,0,0,0\n0,0,0,0\n"
+        "WARPS\n2\n1,1,maps/a.map,0,0\n1,2,maps/b.map,3,3\n"
+        "NPCS\n2\n2,1,dialogue/a.txt\n2,3,dialogue/b.txt\n"
+        "ITEMS\n2\n3,0,1,First\n3,2,2,Second\n");
+    return path && LoadTileMap(map, path);
+}
+
+void test_FindWarpAt_FindsLaterEntryAndMissesSameColumn(void) {
+    TileMap map;
+    TEST_ASSERT_TRUE(LoadMultiEntryMap(&map));
+    const Warp *warp = FindWarpAt(&map, 1, 2);
+    TEST_ASSERT_NOT_NULL(warp);
+    TEST_ASSERT_EQUAL_STRING("maps/b.map", warp->destMap);
+    TEST_ASSERT_NULL(FindWarpAt(&map, 1, 3));  // x matches both, y matches neither
+}
+
+void test_FindNpcAt_FindsLaterEntryAndMissesSameColumn(void) {
+    TileMap map;
+    TEST_ASSERT_TRUE(LoadMultiEntryMap(&map));
+    const Npc *npc = FindNpcAt(&map, 2, 3);
+    TEST_ASSERT_NOT_NULL(npc);
+    TEST_ASSERT_EQUAL_STRING("dialogue/b.txt", npc->dialogueFile);
+    TEST_ASSERT_NULL(FindNpcAt(&map, 2, 2));
+}
+
+void test_FindItemAt_FindsLaterEntryAndMissesSameColumn(void) {
+    TileMap map;
+    TEST_ASSERT_TRUE(LoadMultiEntryMap(&map));
+    const Item *item = FindItemAt(&map, 3, 2);
+    TEST_ASSERT_NOT_NULL(item);
+    TEST_ASSERT_EQUAL_INT(2, item->itemId);
+    TEST_ASSERT_NULL(FindItemAt(&map, 3, 1));
+}
+
+// ---- Dialogue ----
+
+void test_LoadDialogue_AcceptsCrlfLineEndings(void) {
+    const char *path = WriteTempDialogueFile("LINES\r\n2\r\nHello\r\nBye\r\n");
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(1, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_STRING("Hello", dialogue.lines[0]);
+    TEST_ASSERT_EQUAL_STRING("Bye", dialogue.lines[1]);
+}
+
+void test_LoadDialogue_RejectsMissingCountLine(void) {
+    const char *path = WriteTempDialogueFile("LINES\n");
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+}
+
+void test_LoadDialogue_RejectsNonNumericCount(void) {
+    const char *path = WriteTempDialogueFile("LINES\nthree\nA\nB\nC\n");
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+}
+
+void test_LoadDialogue_AcceptsLineOneBelowMaxLength(void) {
+    char content[DIALOGUE_MAX_LINE_LEN + 16] = "LINES\n1\n";
+    size_t prefixLen = strlen(content);
+    memset(content + prefixLen, 'B', DIALOGUE_MAX_LINE_LEN - 1);
+    content[prefixLen + DIALOGUE_MAX_LINE_LEN - 1] = '\n';
+    content[prefixLen + DIALOGUE_MAX_LINE_LEN] = '\0';
+    const char *path = WriteTempDialogueFile(content);
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(1, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_size_t(DIALOGUE_MAX_LINE_LEN - 1, strlen(dialogue.lines[0]));
+}
+
+void test_LoadDialogue_RejectsLineExactlyAtMaxLength(void) {
+    char content[DIALOGUE_MAX_LINE_LEN + 16] = "LINES\n1\n";
+    size_t prefixLen = strlen(content);
+    memset(content + prefixLen, 'B', DIALOGUE_MAX_LINE_LEN);
+    content[prefixLen + DIALOGUE_MAX_LINE_LEN] = '\n';
+    content[prefixLen + DIALOGUE_MAX_LINE_LEN + 1] = '\0';
+    const char *path = WriteTempDialogueFile(content);
+    TEST_ASSERT_NOT_NULL(path);
+    Dialogue dialogue;
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, dialogue.lineCount);
+}
+
+// ---- Actor ----
+
+void test_UpdateActorAnimation_PreExistingNonFiniteTimerSelfHeals(void) {
+    Actor actor = { .animFrame = 1, .animTimer = NAN };
+    UpdateActorAnimation(&actor, 1, 0.05f);
+    TEST_ASSERT_TRUE(isfinite(actor.animTimer));
+    TEST_ASSERT_FLOAT_WITHIN(0.0001f, 0.05f, actor.animTimer);
+    TEST_ASSERT_EQUAL_INT(1, actor.animFrame);
+}
+
+// ---- SaveGame ----
+
+// Point HOME at a fresh temp dir (restored by tearDown) and, if content is
+// non-NULL, write it as that HOME's save file. Returns 0 on setup failure.
+static int SetUpSaveHome(char *tempHome, size_t size, const char *content) {
+    snprintf(tempHome, size, "/tmp/purpletestXXXXXX");
+    if (!MakeTempDir(tempHome)) return 0;
+    setenv("HOME", tempHome, 1);
+    if (!content) return 1;
+    char path[160];
+    snprintf(path, sizeof(path), "%s/.purple", tempHome);
+    mkdir(path, 0700);
+    snprintf(path, sizeof(path), "%s/.purple/save.txt", tempHome);
+    FILE *fp = fopen(path, "w");
+    if (!fp) return 0;
+    fputs(content, fp);
+    fclose(fp);
+    return 1;
+}
+
+void test_LoadSaveGame_EmptyFileMeansNoSave(void) {
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), ""));
+    SaveGame save;
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_STRING("", save.mapPath);
+}
+
+void test_LoadSaveGame_RejectsNegativeSpawn(void) {
+    char home[64];
+    SaveGame save;
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/room1.map;-1;5\n"));
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_STRING("", save.mapPath);
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/room1.map;5;-1\n"));
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_STRING("", save.mapPath);
+    TEST_ASSERT_EQUAL_INT(0, save.spawnTileX);
+}
+
+void test_LoadSaveGame_RejectsEmptyMapPath(void) {
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), ";3;4\n"));
+    SaveGame save;
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_STRING("", save.mapPath);
+}
+
+void test_LoadSaveGame_AcceptsCrlfLineEndings(void) {
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/room2.map;3;4\r\n5;Gem\r\n"));
+    SaveGame save;
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_STRING("maps/room2.map", save.mapPath);
+    TEST_ASSERT_EQUAL_INT(4, save.spawnTileY);
+    TEST_ASSERT_EQUAL_INT(1, save.itemCount);
+    TEST_ASSERT_EQUAL_STRING("Gem", save.items[0].name);
+}
+
+void test_LoadSaveGame_SkipsNegativeItemIdAndEmptyName(void) {
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home),
+                                   "maps/room1.map;1;1\n-3;Bad\n4;\n6;Good\n"));
+    SaveGame save;
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_INT(1, save.itemCount);
+    TEST_ASSERT_EQUAL_INT(6, save.items[0].itemId);
+}
+
+void test_LoadSaveGame_CapsItemsAtMax(void) {
+    char content[2048] = "maps/room1.map;1;1\n";
+    for (int i = 0; i < SAVEGAME_MAX_ITEMS + 5; ++i) {
+        char line[32];
+        snprintf(line, sizeof(line), "%d;Item%d\n", i, i);
+        strncat(content, line, sizeof(content) - strlen(content) - 1);
+    }
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), content));
+    SaveGame save;
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_INT(SAVEGAME_MAX_ITEMS, save.itemCount);
+    TEST_ASSERT_EQUAL_INT(SAVEGAME_MAX_ITEMS - 1, save.items[SAVEGAME_MAX_ITEMS - 1].itemId);
+}
+
+void test_SaveSaveGame_OverwritesExistingSave(void) {
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/old.map;1;1\n9;Old\n"));
+    SaveGame save = {0};
+    snprintf(save.mapPath, sizeof(save.mapPath), "maps/new.map");
+    save.spawnTileX = 2;
+    save.spawnTileY = 3;
+    SaveSaveGame(&save);  // .purple already exists: EnsureDirExists' early return
+
+    SaveGame loaded;
+    LoadSaveGame(&loaded);
+    TEST_ASSERT_EQUAL_STRING("maps/new.map", loaded.mapPath);
+    TEST_ASSERT_EQUAL_INT(0, loaded.itemCount);
+}
+
+void test_SaveSaveGame_FailsGracefullyWhenDirUnwritable(void) {
+    if (geteuid() == 0) {
+        TEST_IGNORE_MESSAGE("Cannot test permission failure as root");
+    }
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), NULL));
+    TEST_ASSERT_EQUAL_INT(0, chmod(home, 0500));
+
+    SaveGame save = {0};
+    snprintf(save.mapPath, sizeof(save.mapPath), "maps/room1.map");
+    SaveSaveGame(&save);  // must not crash
+
+    char savePath[160];
+    snprintf(savePath, sizeof(savePath), "%s/.purple/save.txt", home);
+    int written = file_exists(savePath);
+    chmod(home, 0700);
+    TEST_ASSERT_FALSE(written);
+}
+
+void test_SaveAndLoadSaveGame_FallsBackToCwdWhenHomeUnset(void) {
+    char dir[64];
+    snprintf(dir, sizeof(dir), "/tmp/purpletestXXXXXX");
+    TEST_ASSERT_NOT_NULL(MakeTempDir(dir));
+    TEST_ASSERT_EQUAL_INT(0, chdir(dir));  // restored by tearDown
+    unsetenv("HOME");                      // restored by tearDown
+
+    SaveGame save = {0};
+    snprintf(save.mapPath, sizeof(save.mapPath), "maps/room2.map");
+    save.spawnTileX = 7;
+    SaveSaveGame(&save);
+
+    char cwdSave[128];
+    snprintf(cwdSave, sizeof(cwdSave), "%s/save.txt", dir);
+    TEST_ASSERT_TRUE(file_exists(cwdSave));
+
+    SaveGame loaded;
+    LoadSaveGame(&loaded);
+    TEST_ASSERT_EQUAL_STRING("maps/room2.map", loaded.mapPath);
+    TEST_ASSERT_EQUAL_INT(7, loaded.spawnTileX);
+}
+
+// ==================== Game Rule Tests ====================
+
+void test_TileSpawnPosition_CentersPlayerInTile(void) {
+    Vector2 pos = TileSpawnPosition(3, 2);
+    TEST_ASSERT_EQUAL_FLOAT(3.0f * TILE_SIZE + (TILE_SIZE - PLAYER_SIZE) / 2.0f, pos.x);
+    TEST_ASSERT_EQUAL_FLOAT(2.0f * TILE_SIZE + (TILE_SIZE - PLAYER_SIZE) / 2.0f, pos.y);
+}
+
+void test_FacingTileOffset_AllDirections(void) {
+    int dx = 99, dy = 99;
+    FacingTileOffset(DIR_UP, &dx, &dy);
+    TEST_ASSERT_EQUAL_INT(0, dx); TEST_ASSERT_EQUAL_INT(-1, dy);
+    FacingTileOffset(DIR_DOWN, &dx, &dy);
+    TEST_ASSERT_EQUAL_INT(0, dx); TEST_ASSERT_EQUAL_INT(1, dy);
+    FacingTileOffset(DIR_LEFT, &dx, &dy);
+    TEST_ASSERT_EQUAL_INT(-1, dx); TEST_ASSERT_EQUAL_INT(0, dy);
+    FacingTileOffset(DIR_RIGHT, &dx, &dy);
+    TEST_ASSERT_EQUAL_INT(1, dx); TEST_ASSERT_EQUAL_INT(0, dy);
+}
+
+void test_FacingTileOffset_InvalidDirectionAndNullPointers(void) {
+    int dx = 99, dy = 99;
+    FacingTileOffset((Direction)42, &dx, &dy);
+    TEST_ASSERT_EQUAL_INT(0, dx);
+    TEST_ASSERT_EQUAL_INT(0, dy);
+    FacingTileOffset(DIR_UP, NULL, &dy);   // must not crash
+    FacingTileOffset(DIR_UP, &dx, NULL);
+    TEST_ASSERT_EQUAL_INT(0, dx);
+}
+
+void test_ActorCenterTile_UsesBoxCenter(void) {
+    // Box x 60..84 -> center 72 -> tile 2; y 28..52 -> center 40 -> tile 1.
+    Actor actor = { .position = { 60.0f, 28.0f }, .width = 24.0f, .height = 24.0f };
+    int tx = -1, ty = -1;
+    ActorCenterTile(&actor, &tx, &ty);
+    TEST_ASSERT_EQUAL_INT(2, tx);
+    TEST_ASSERT_EQUAL_INT(1, ty);
+}
+
+void test_ActorCenterTile_NullArgumentsAreNoOps(void) {
+    Actor actor = { .position = { 0.0f, 0.0f }, .width = 24.0f, .height = 24.0f };
+    int tx = -1, ty = -1;
+    ActorCenterTile(NULL, &tx, &ty);
+    ActorCenterTile(&actor, NULL, &ty);
+    ActorCenterTile(&actor, &tx, NULL);
+    TEST_ASSERT_EQUAL_INT(-1, tx);
+    TEST_ASSERT_EQUAL_INT(-1, ty);
+}
+
+void test_ClampCameraTarget_ClampsToMapEdges(void) {
+    // 2000x1000 map, 1200x600 screen.
+    Vector2 lo = ClampCameraTarget((Vector2){ 10.0f, 10.0f }, 2000.0f, 1000.0f, 1200, 600);
+    TEST_ASSERT_EQUAL_FLOAT(600.0f, lo.x);
+    TEST_ASSERT_EQUAL_FLOAT(300.0f, lo.y);
+    Vector2 hi = ClampCameraTarget((Vector2){ 1990.0f, 990.0f }, 2000.0f, 1000.0f, 1200, 600);
+    TEST_ASSERT_EQUAL_FLOAT(1400.0f, hi.x);
+    TEST_ASSERT_EQUAL_FLOAT(700.0f, hi.y);
+    Vector2 mid = ClampCameraTarget((Vector2){ 1000.0f, 500.0f }, 2000.0f, 1000.0f, 1200, 600);
+    TEST_ASSERT_EQUAL_FLOAT(1000.0f, mid.x);
+    TEST_ASSERT_EQUAL_FLOAT(500.0f, mid.y);
+}
+
+void test_ClampCameraTarget_CentersMapSmallerThanScreen(void) {
+    Vector2 t = ClampCameraTarget((Vector2){ 5.0f, 5.0f }, 320.0f, 256.0f, 1200, 600);
+    TEST_ASSERT_EQUAL_FLOAT(160.0f, t.x);
+    TEST_ASSERT_EQUAL_FLOAT(128.0f, t.y);
+}
+
+void test_IsValidSpawnTile_WalkableSolidAndOutOfBounds(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    TEST_ASSERT_TRUE(IsValidSpawnTile(&map, 0, 0));
+    TEST_ASSERT_TRUE(IsValidSpawnTile(&map, 9, 7));     // last tile, map corner
+    TEST_ASSERT_FALSE(IsValidSpawnTile(&map, 1, 1));    // solid
+    TEST_ASSERT_FALSE(IsValidSpawnTile(&map, -1, 0));
+    TEST_ASSERT_FALSE(IsValidSpawnTile(&map, 0, -1));
+    TEST_ASSERT_FALSE(IsValidSpawnTile(&map, 10, 0));
+    TEST_ASSERT_FALSE(IsValidSpawnTile(&map, 0, 8));
+    TEST_ASSERT_FALSE(IsValidSpawnTile(&map, 1000000, 1000000));
+    TEST_ASSERT_FALSE(IsValidSpawnTile(NULL, 0, 0));
+}
+
+void test_ResolveSpawnTile_KeepsValidRequest(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    int tx = 3, ty = 3;
+    TEST_ASSERT_TRUE(ResolveSpawnTile(&map, &tx, &ty));
+    TEST_ASSERT_EQUAL_INT(3, tx);
+    TEST_ASSERT_EQUAL_INT(3, ty);
+}
+
+void test_ResolveSpawnTile_SolidOrOutOfBoundsFallsBackToCenter(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    int tx = 1, ty = 1;  // solid
+    TEST_ASSERT_TRUE(ResolveSpawnTile(&map, &tx, &ty));
+    TEST_ASSERT_EQUAL_INT(5, tx);
+    TEST_ASSERT_EQUAL_INT(4, ty);
+    tx = 500; ty = -7;   // e.g. a stale save from a bigger room
+    TEST_ASSERT_TRUE(ResolveSpawnTile(&map, &tx, &ty));
+    TEST_ASSERT_EQUAL_INT(5, tx);
+    TEST_ASSERT_EQUAL_INT(4, ty);
+}
+
+void test_ResolveSpawnTile_SolidCenterFallsBackToFirstWalkable(void) {
+    // 3x3, everything solid except (2,0); center (1,1) is solid.
+    const char *path = WriteTempMapFile(
+        "WIDTH 3\nHEIGHT 3\nTILES\n0,0,0\n0,0,0\n0,0,0\n"
+        "COLLISION\n1,1,0\n1,1,1\n1,1,1\nWARPS\n0\nNPCS\n0\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
+    int tx = 0, ty = 2;
+    TEST_ASSERT_TRUE(ResolveSpawnTile(&map, &tx, &ty));
+    TEST_ASSERT_EQUAL_INT(2, tx);
+    TEST_ASSERT_EQUAL_INT(0, ty);
+}
+
+void test_ResolveSpawnTile_AllSolidMapFailsAndLeavesInputs(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n1,1\nWARPS\n0\nNPCS\n0\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
+    int tx = 7, ty = 8;
+    TEST_ASSERT_FALSE(ResolveSpawnTile(&map, &tx, &ty));
+    TEST_ASSERT_EQUAL_INT(7, tx);
+    TEST_ASSERT_EQUAL_INT(8, ty);
+}
+
+void test_ResolveSpawnTile_NullArgumentsFail(void) {
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    int tx = 0, ty = 0;
+    TEST_ASSERT_FALSE(ResolveSpawnTile(NULL, &tx, &ty));
+    TEST_ASSERT_FALSE(ResolveSpawnTile(&map, NULL, &ty));
+    TEST_ASSERT_FALSE(ResolveSpawnTile(&map, &tx, NULL));
+}
+
+void test_WarpTriggeredOnEnter_FiresOnlyWhenEnteringTile(void) {
+    TileMap map;
+    TEST_ASSERT_TRUE(LoadMultiEntryMap(&map));  // warp at (1,1)
+    TEST_ASSERT_NOT_NULL(WarpTriggeredOnEnter(&map, 0, 1, 1, 1));  // stepped on
+    TEST_ASSERT_NULL(WarpTriggeredOnEnter(&map, 1, 1, 1, 1));      // standing on it
+    TEST_ASSERT_NULL(WarpTriggeredOnEnter(&map, 1, 1, 0, 1));      // stepped off
+    TEST_ASSERT_NULL(WarpTriggeredOnEnter(&map, 0, 0, 0, 1));      // no warp there
+    TEST_ASSERT_NULL(WarpTriggeredOnEnter(NULL, 0, 1, 1, 1));
+}
+
+void test_SpawnPositionPlayerCanMoveFromAnyResolvedSpawn(void) {
+    // End-to-end guard for the "stuck forever" bug: from a resolved spawn
+    // the player can always take a step in some direction on test_room.
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));
+    int tx = 1, ty = 1;  // solid request
+    TEST_ASSERT_TRUE(ResolveSpawnTile(&map, &tx, &ty));
+    Actor player = { .position = TileSpawnPosition(tx, ty),
+                     .width = PLAYER_SIZE, .height = PLAYER_SIZE };
+    Vector2 start = player.position;
+    MoveActor(&player, 3.0f, 0.0f, &map, TILE_SIZE);
+    MoveActor(&player, 0.0f, 3.0f, &map, TILE_SIZE);
+    TEST_ASSERT_TRUE(player.position.x != start.x || player.position.y != start.y);
 }
 
 int main(void) {
@@ -1777,6 +2486,71 @@ int main(void) {
     RUN_TEST(test_SaveAndLoadLeaderboard_PreservesPlayerWinner);
     RUN_TEST(test_LoadLeaderboard_ShortInitialsPadded);
     RUN_TEST(test_SaveAndLoadLeaderboard_FallsBackToCwdWhenHomeUnset);
+
+    // Coverage additions (tilemap, dialogue, actor, savegame) and game rules
+    RUN_TEST(test_BoxCollidesTileMap_FlushRightOfWallAtLargeCoordsDoesNotCollide);
+    RUN_TEST(test_BoxCollidesTileMap_FlushAboveWallAtLargeCoordsDoesNotCollide);
+    RUN_TEST(test_BoxCollidesTileMap_OnePixelIntoWallCollides);
+    RUN_TEST(test_BoxCollidesTileMap_FlushWithMapEdgeIsInBounds);
+    RUN_TEST(test_BoxCollidesTileMap_OutsideMapIsSolid);
+    RUN_TEST(test_BoxCollidesTileMap_ZeroSizeBoxChecksItsTile);
+    RUN_TEST(test_BoxCollidesTileMap_NegativeSizeIsSolid);
+    RUN_TEST(test_BoxCollidesTileMap_InvalidTileSizeIsSolid);
+    RUN_TEST(test_BoxCollidesTileMap_NonFiniteSizeIsSolid);
+    RUN_TEST(test_BoxCollidesTileMap_OverflowingEdgeIsSolid);
+    RUN_TEST(test_BoxCollidesTileMap_NullMapIsSolid);
+    RUN_TEST(test_LoadTileMap_AcceptsCrlfLineEndings);
+    RUN_TEST(test_LoadTileMap_AcceptsWhitespaceAroundCells);
+    RUN_TEST(test_LoadTileMap_RejectsBadHeightLine);
+    RUN_TEST(test_LoadTileMap_RejectsZeroAndOversizedHeight);
+    RUN_TEST(test_LoadTileMap_RejectsMissingHeightLine);
+    RUN_TEST(test_LoadTileMap_RejectsMissingCollisionMarker);
+    RUN_TEST(test_LoadTileMap_RejectsTruncatedCollisionSection);
+    RUN_TEST(test_LoadTileMap_RejectsNegativeCellValue);
+    RUN_TEST(test_LoadTileMap_RejectsTileValueOver255);
+    RUN_TEST(test_LoadTileMap_RejectsTrailingGarbageAfterRow);
+    RUN_TEST(test_LoadTileMap_RejectsMissingSectionCounts);
+    RUN_TEST(test_LoadTileMap_RejectsNonNumericSectionCount);
+    RUN_TEST(test_LoadTileMap_RejectsMissingEntryLines);
+    RUN_TEST(test_LoadTileMap_RejectsNegativeWarpFields);
+    RUN_TEST(test_LoadTileMap_RejectsWarpTriggerYOutOfBounds);
+    RUN_TEST(test_LoadTileMap_RejectsNegativeNpcCoordinates);
+    RUN_TEST(test_LoadTileMap_RejectsNpcTileYOutOfBounds);
+    RUN_TEST(test_LoadTileMap_RejectsNegativeItemFields);
+    RUN_TEST(test_LoadTileMap_RejectsItemTileYOutOfBounds);
+    RUN_TEST(test_FindWarpAt_FindsLaterEntryAndMissesSameColumn);
+    RUN_TEST(test_FindNpcAt_FindsLaterEntryAndMissesSameColumn);
+    RUN_TEST(test_FindItemAt_FindsLaterEntryAndMissesSameColumn);
+    RUN_TEST(test_LoadDialogue_AcceptsCrlfLineEndings);
+    RUN_TEST(test_LoadDialogue_RejectsMissingCountLine);
+    RUN_TEST(test_LoadDialogue_RejectsNonNumericCount);
+    RUN_TEST(test_LoadDialogue_AcceptsLineOneBelowMaxLength);
+    RUN_TEST(test_LoadDialogue_RejectsLineExactlyAtMaxLength);
+    RUN_TEST(test_UpdateActorAnimation_PreExistingNonFiniteTimerSelfHeals);
+    RUN_TEST(test_LoadSaveGame_EmptyFileMeansNoSave);
+    RUN_TEST(test_LoadSaveGame_RejectsNegativeSpawn);
+    RUN_TEST(test_LoadSaveGame_RejectsEmptyMapPath);
+    RUN_TEST(test_LoadSaveGame_AcceptsCrlfLineEndings);
+    RUN_TEST(test_LoadSaveGame_SkipsNegativeItemIdAndEmptyName);
+    RUN_TEST(test_LoadSaveGame_CapsItemsAtMax);
+    RUN_TEST(test_SaveSaveGame_OverwritesExistingSave);
+    RUN_TEST(test_SaveSaveGame_FailsGracefullyWhenDirUnwritable);
+    RUN_TEST(test_SaveAndLoadSaveGame_FallsBackToCwdWhenHomeUnset);
+    RUN_TEST(test_TileSpawnPosition_CentersPlayerInTile);
+    RUN_TEST(test_FacingTileOffset_AllDirections);
+    RUN_TEST(test_FacingTileOffset_InvalidDirectionAndNullPointers);
+    RUN_TEST(test_ActorCenterTile_UsesBoxCenter);
+    RUN_TEST(test_ActorCenterTile_NullArgumentsAreNoOps);
+    RUN_TEST(test_ClampCameraTarget_ClampsToMapEdges);
+    RUN_TEST(test_ClampCameraTarget_CentersMapSmallerThanScreen);
+    RUN_TEST(test_IsValidSpawnTile_WalkableSolidAndOutOfBounds);
+    RUN_TEST(test_ResolveSpawnTile_KeepsValidRequest);
+    RUN_TEST(test_ResolveSpawnTile_SolidOrOutOfBoundsFallsBackToCenter);
+    RUN_TEST(test_ResolveSpawnTile_SolidCenterFallsBackToFirstWalkable);
+    RUN_TEST(test_ResolveSpawnTile_AllSolidMapFailsAndLeavesInputs);
+    RUN_TEST(test_ResolveSpawnTile_NullArgumentsFail);
+    RUN_TEST(test_WarpTriggeredOnEnter_FiresOnlyWhenEnteringTile);
+    RUN_TEST(test_SpawnPositionPlayerCanMoveFromAnyResolvedSpawn);
 
     return UNITY_END();
 }

@@ -151,7 +151,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-asan ---"
-        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c -o build/main-asan \
+        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c -o build/main-asan \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -162,7 +162,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-ubsan ---"
-        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c -o build/main-ubsan \
+        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c -o build/main-ubsan \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -173,7 +173,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-valgrind ---"
-        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c -o build/main-valgrind \
+        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c -o build/main-valgrind \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -216,7 +216,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Started: $(date)"
         echo ""
         echo "--- Building main-clang ---"
-        clang main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c -o build/main-clang \
+        clang main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c -o build/main-clang \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 -std=c99 -pipe \
             -lraylib -lm -lpthread -ldl -lrt -lX11 2>&1
@@ -235,13 +235,13 @@ if [ "$DEBUG_MODE" = true ]; then
 elif [ "$TEST_MODE" = true ]; then
     # Test build
     echo "Compiling tests..."
-    gcc resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c \
+    gcc resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c \
         /usr/local/include/unity/unity.c test/test.c \
         -o build/test_runner -Wall -Wextra -Wpedantic -std=c99 -pipe -I. \
         -lraylib -lm -lpthread -ldl -lrt -lX11
 elif [ "$FUZZ_MODE" = false ] && [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ]; then
     # Production build with size optimizations
-    gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c -o build/main \
+    gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c -o build/main \
         -Wall -Wextra -Wpedantic -std=c99 -Os -s -flto=auto -pipe \
         -ffunction-sections -fdata-sections -fomit-frame-pointer \
         -fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -265,7 +265,7 @@ if [ "$DEBUG_MODE" = true ]; then
             --verbose --force --suppress=missingIncludeSystem \
             --suppress=staticFunction:resource.c --std=c99 \
             --checkers-report="$CHECKERS_REPORT" \
-            main.c leaderboard.c resource.c tilemap.c actor.c dialogue.c savegame.c 2>&1 || true
+            main.c leaderboard.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c 2>&1 || true
         echo ""
         echo "=== Checkers Report ==="
         cat "$CHECKERS_REPORT"
@@ -290,7 +290,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Clang-Tidy Version: $(clang-tidy --version 2>&1 | grep -i 'version' | head -1)"
         echo "Started: $(date)"
         echo ""
-        clang-tidy main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c -- \
+        clang-tidy main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c -- \
             -std=c99 -I. -I/usr/include 2>&1 || true
         echo ""
         echo "Completed: $(date)"
@@ -313,7 +313,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Started: $(date)"
         echo ""
         scan-build -o build/scan-build-results gcc main.c \
-            resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c -o /dev/null -std=c99 \
+            resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c -o /dev/null -std=c99 \
             -lraylib -lm -lpthread -ldl -lrt -lX11 2>&1 || true
         echo ""
         echo "Completed: $(date)"

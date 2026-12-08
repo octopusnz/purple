@@ -289,6 +289,20 @@ int IsTileSolid(const TileMap *map, int tx, int ty)
     return map->collision[ty][tx] != 0;
 }
 
+// Index of the last tile a [start, end) span overlaps. The span's far edge is
+// exclusive, so an edge landing exactly on a tile boundary does not count as
+// overlapping the next tile (a box flush against a wall isn't inside it).
+// A zero-width span covers only its first tile. Computed exactly rather than
+// by nudging `end` by a small epsilon, which float rounding swallows at
+// ordinary world coordinates (e.g. 256.0f - 0.000001f == 256.0f).
+static int LastCoveredTile(float start, float end, float tileSize, int firstTile)
+{
+    if (end <= start) return firstTile;
+    int last = (int)floorf(end / tileSize);
+    if ((float)last * tileSize >= end) last--;
+    return (last < firstTile) ? firstTile : last;
+}
+
 int BoxCollidesTileMap(const TileMap *map, Rectangle box, float tileSize)
 {
     if (!map) return 1;
@@ -316,8 +330,8 @@ int BoxCollidesTileMap(const TileMap *map, Rectangle box, float tileSize)
 
     int txMin = (int)(box.x / tileSize);
     int tyMin = (int)(box.y / tileSize);
-    int txMax = (right > box.x) ? (int)floorf((right - 0.000001f) / tileSize) : txMin;
-    int tyMax = (bottom > box.y) ? (int)floorf((bottom - 0.000001f) / tileSize) : tyMin;
+    int txMax = LastCoveredTile(box.x, right, tileSize, txMin);
+    int tyMax = LastCoveredTile(box.y, bottom, tileSize, tyMin);
 
     for (int ty = tyMin; ty <= tyMax; ++ty) {
         for (int tx = txMin; tx <= txMax; ++tx) {
