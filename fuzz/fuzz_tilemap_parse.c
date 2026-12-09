@@ -37,6 +37,11 @@
          dialogueFile is a null-terminated string within its buffer
       7. map.itemCount is within [0, TILEMAP_MAX_ITEMS], and every item's
          name is a null-terminated string within its buffer
+      8. Warp destMaps and item names are non-empty and free of ';'
+      9. map.enemyCount is within [0, TILEMAP_MAX_ENEMIES], and every
+         enemy spawn is inside the map with a known type
+      10. Every tile, overlay and NPC sprite id is within
+          [0, TILEMAP_MAX_TILE_ID]
 ========================================================================= */
 
 #include <stdint.h>
@@ -163,6 +168,18 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             __builtin_trap();
         }
         if (e->type != ENEMY_SLIME) __builtin_trap();
+    }
+
+    /* ----- Invariant 10: every tile, overlay and NPC sprite id is within
+     * [0, TILEMAP_MAX_TILE_ID] ----- */
+    for (int y = 0; y < map.height; ++y) {
+        for (int x = 0; x < map.width; ++x) {
+            if (map.tiles[y][x] > TILEMAP_MAX_TILE_ID) __builtin_trap();
+            if (map.overlay[y][x] > TILEMAP_MAX_TILE_ID) __builtin_trap();
+        }
+    }
+    for (int i = 0; i < map.npcCount; ++i) {
+        if (map.npcs[i].sprite < 0 || map.npcs[i].sprite > TILEMAP_MAX_TILE_ID) __builtin_trap();
     }
 
     return 0;

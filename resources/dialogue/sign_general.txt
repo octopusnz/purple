@@ -1,0 +1,4 @@
+LINES
+2
+Tilly's General Store
+Rope, lanterns, seed, and anything you forgot to pack.

@@ -312,8 +312,8 @@ void test_LoadTileMap_ValidFixture(void) {
     TEST_ASSERT_EQUAL_INT(1, result);
     TEST_ASSERT_EQUAL_INT(10, map.width);
     TEST_ASSERT_EQUAL_INT(8, map.height);
-    TEST_ASSERT_EQUAL_UINT8(0, map.tiles[0][0]);
-    TEST_ASSERT_EQUAL_UINT8(2, map.tiles[3][4]);
+    TEST_ASSERT_EQUAL_UINT16(0, map.tiles[0][0]);
+    TEST_ASSERT_EQUAL_UINT16(2, map.tiles[3][4]);
     TEST_ASSERT_EQUAL_UINT8(0, map.collision[0][0]);
     TEST_ASSERT_EQUAL_UINT8(1, map.collision[1][1]);
 }
@@ -558,7 +558,7 @@ void test_LoadTileMap_RejectsNegativeNpcCount(void) {
 
 void test_LoadTileMap_RejectsNpcCountOverMax(void) {
     const char *path = WriteTempMapFile(
-        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n0\nNPCS\n9\n");
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,0\nCOLLISION\n0,0\nWARPS\n0\nNPCS\n25\n");
     TEST_ASSERT_NOT_NULL(path);
     TileMap map;
     TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
@@ -703,7 +703,7 @@ static const char* WriteTempDialogueFile(const char *content) {
 }
 
 void test_LoadDialogue_NullDialogueDoesNotCrash(void) {
-    int result = LoadDialogue(NULL, "resources/dialogue/npc1.txt");
+    int result = LoadDialogue(NULL, "resources/dialogue/mayor.txt");
     TEST_ASSERT_EQUAL_INT(0, result);
 }
 
@@ -1185,7 +1185,7 @@ void test_LoadTileMap_AcceptsCrlfLineEndings(void) {
     TileMap map;
     TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
     TEST_ASSERT_EQUAL_INT(2, map.width);
-    TEST_ASSERT_EQUAL_UINT8(3, map.tiles[0][1]);
+    TEST_ASSERT_EQUAL_UINT16(3, map.tiles[0][1]);
     TEST_ASSERT_EQUAL_UINT8(1, map.collision[0][1]);
 }
 
@@ -1196,8 +1196,8 @@ void test_LoadTileMap_AcceptsWhitespaceAroundCells(void) {
     TEST_ASSERT_NOT_NULL(path);
     TileMap map;
     TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
-    TEST_ASSERT_EQUAL_UINT8(1, map.tiles[0][0]);
-    TEST_ASSERT_EQUAL_UINT8(3, map.tiles[0][2]);
+    TEST_ASSERT_EQUAL_UINT16(1, map.tiles[0][0]);
+    TEST_ASSERT_EQUAL_UINT16(3, map.tiles[0][2]);
 }
 
 void test_LoadTileMap_RejectsBadHeightLine(void) {
@@ -2325,19 +2325,137 @@ void test_LoadTileMap_FailedEnemiesClearsMap(void) {
     TEST_ASSERT_EQUAL_INT(0, map.enemyCount);
 }
 
-void test_ShippedMaps_LoadAndSpawnEveryEnemy(void) {
-    // Every slime placed in the real rooms must be on a tile it can stand
-    // on; SpawnEnemies silently skips any that aren't.
-    const char *maps[] = { "maps/room1.map", "maps/room2.map" };
-    for (size_t i = 0; i < sizeof(maps) / sizeof(maps[0]); ++i) {
-        char path[512];
-        snprintf(path, sizeof(path), "%s/%s", find_resource_directory(), maps[i]);
-        TileMap map;
-        TEST_ASSERT_TRUE_MESSAGE(LoadTileMap(&map, path), maps[i]);
-        TEST_ASSERT_TRUE_MESSAGE(map.enemyCount > 0, maps[i]);
-        Enemy enemies[TILEMAP_MAX_ENEMIES];
-        TEST_ASSERT_EQUAL_INT_MESSAGE(map.enemyCount,
-            SpawnEnemies(&map, enemies, TILEMAP_MAX_ENEMIES, 1u), maps[i]);
+// ---- Shipped maps: the town and its shops ----
+
+static const char *const SHIPPED_MAPS[] = {
+    "maps/town.map", "maps/shop_general.map", "maps/shop_smithy.map",
+    "maps/shop_apothecary.map"
+};
+#define SHIPPED_MAP_COUNT (sizeof(SHIPPED_MAPS) / sizeof(SHIPPED_MAPS[0]))
+
+static void LoadShippedMap(TileMap *map, const char *subpath) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", find_resource_directory(), subpath);
+    TEST_ASSERT_TRUE_MESSAGE(LoadTileMap(map, path), subpath);
+}
+
+static int IsShippedMap(const char *subpath) {
+    for (size_t i = 0; i < SHIPPED_MAP_COUNT; ++i) {
+        if (strcmp(SHIPPED_MAPS[i], subpath) == 0) return 1;
+    }
+    return 0;
+}
+
+void test_ShippedMaps_UseOnlyKnownArt(void) {
+    // Every ground cell names real art; overlays and NPC sprites are real
+    // art or 0 (none / default). An unknown id would draw the fallback.
+    static TileMap map;
+    for (size_t m = 0; m < SHIPPED_MAP_COUNT; ++m) {
+        LoadShippedMap(&map, SHIPPED_MAPS[m]);
+        for (int y = 0; y < map.height; ++y) {
+            for (int x = 0; x < map.width; ++x) {
+                TEST_ASSERT_NOT_EQUAL_MESSAGE(ART_SHEET_NONE,
+                    DecodeTileArt(map.tiles[y][x], NULL), SHIPPED_MAPS[m]);
+                TEST_ASSERT_TRUE_MESSAGE(map.overlay[y][x] == 0 ||
+                    DecodeTileArt(map.overlay[y][x], NULL) != ART_SHEET_NONE, SHIPPED_MAPS[m]);
+            }
+        }
+        for (int i = 0; i < map.npcCount; ++i) {
+            TEST_ASSERT_NOT_EQUAL_MESSAGE(ART_SHEET_NONE,
+                DecodeTileArt(map.npcs[i].sprite, NULL), map.npcs[i].dialogueFile);
+        }
+    }
+}
+
+void test_ShippedMaps_AreMonsterFree(void) {
+    static TileMap map;
+    for (size_t m = 0; m < SHIPPED_MAP_COUNT; ++m) {
+        LoadShippedMap(&map, SHIPPED_MAPS[m]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, map.enemyCount, SHIPPED_MAPS[m]);
+    }
+}
+
+void test_ShippedMaps_EveryNpcHasDialogueAndRoomToTalk(void) {
+    static TileMap map;
+    for (size_t m = 0; m < SHIPPED_MAP_COUNT; ++m) {
+        LoadShippedMap(&map, SHIPPED_MAPS[m]);
+        for (int i = 0; i < map.npcCount; ++i) {
+            const Npc *npc = &map.npcs[i];
+            char path[512];
+            snprintf(path, sizeof(path), "%s/%s", find_resource_directory(), npc->dialogueFile);
+            Dialogue dialogue;
+            TEST_ASSERT_TRUE_MESSAGE(LoadDialogue(&dialogue, path), npc->dialogueFile);
+            TEST_ASSERT_TRUE_MESSAGE(dialogue.lineCount > 0, npc->dialogueFile);
+            TEST_ASSERT_FALSE_MESSAGE(IsTileSolid(&map, npc->tileX, npc->tileY), npc->dialogueFile);
+            TEST_ASSERT_NULL_MESSAGE(FindWarpAt(&map, npc->tileX, npc->tileY), npc->dialogueFile);
+            // Someone must be able to stand next to them to talk.
+            int reachable = 0;
+            for (Direction d = DIR_UP; d <= DIR_RIGHT; ++d) {
+                int dx, dy;
+                FacingTileOffset(d, &dx, &dy);
+                int tx = npc->tileX + dx, ty = npc->tileY + dy;
+                if (!IsTileSolid(&map, tx, ty) && !FindNpcAt(&map, tx, ty)) reachable = 1;
+            }
+            TEST_ASSERT_TRUE_MESSAGE(reachable, npc->dialogueFile);
+        }
+    }
+}
+
+void test_ShippedMaps_WarpsLandSafelyAndLeadBack(void) {
+    // Every door leads to a shipped map, onto a tile the player can stand
+    // on, and that map has a warp straight back to this one.
+    static TileMap map;
+    static TileMap dest;
+    for (size_t m = 0; m < SHIPPED_MAP_COUNT; ++m) {
+        LoadShippedMap(&map, SHIPPED_MAPS[m]);
+        for (int i = 0; i < map.warpCount; ++i) {
+            const Warp *warp = &map.warps[i];
+            TEST_ASSERT_TRUE_MESSAGE(IsShippedMap(warp->destMap), warp->destMap);
+            LoadShippedMap(&dest, warp->destMap);
+            TEST_ASSERT_TRUE_MESSAGE(IsValidSpawnTile(&dest, warp->destTileX, warp->destTileY),
+                                     warp->destMap);
+            TEST_ASSERT_NULL_MESSAGE(FindWarpAt(&dest, warp->destTileX, warp->destTileY),
+                                     warp->destMap);
+            TEST_ASSERT_NULL_MESSAGE(FindNpcAt(&dest, warp->destTileX, warp->destTileY),
+                                     warp->destMap);
+            int leadsBack = 0;
+            for (int j = 0; j < dest.warpCount; ++j) {
+                if (strcmp(dest.warps[j].destMap, SHIPPED_MAPS[m]) == 0) leadsBack = 1;
+            }
+            TEST_ASSERT_TRUE_MESSAGE(leadsBack, warp->destMap);
+        }
+    }
+}
+
+void test_ShippedMaps_EveryShopIsReachableFromTown(void) {
+    static TileMap town;
+    LoadShippedMap(&town, "maps/town.map");
+    for (size_t m = 1; m < SHIPPED_MAP_COUNT; ++m) {
+        int found = 0;
+        for (int i = 0; i < town.warpCount; ++i) {
+            if (strcmp(town.warps[i].destMap, SHIPPED_MAPS[m]) == 0) found = 1;
+        }
+        TEST_ASSERT_TRUE_MESSAGE(found, SHIPPED_MAPS[m]);
+    }
+}
+
+void test_ShippedMaps_TownCentreIsANewGameSpawn(void) {
+    // A new game spawns at the default map's centre (main.c), so it must
+    // be open ground rather than resolved to some other tile.
+    static TileMap town;
+    LoadShippedMap(&town, "maps/town.map");
+    TEST_ASSERT_TRUE(IsValidSpawnTile(&town, town.width / 2, town.height / 2));
+    TEST_ASSERT_NULL(FindWarpAt(&town, town.width / 2, town.height / 2));
+}
+
+void test_ShippedMaps_ItemsLieOnOpenGround(void) {
+    static TileMap map;
+    for (size_t m = 0; m < SHIPPED_MAP_COUNT; ++m) {
+        LoadShippedMap(&map, SHIPPED_MAPS[m]);
+        for (int i = 0; i < map.itemCount; ++i) {
+            TEST_ASSERT_FALSE_MESSAGE(IsTileSolid(&map, map.items[i].tileX, map.items[i].tileY),
+                                      map.items[i].name);
+        }
     }
 }
 
@@ -2786,6 +2904,144 @@ void test_KenneySheets_LoadWithExpectedLayout(void) {
     TEST_ASSERT_TRUE(file_exists(license));
 }
 
+
+// ==================== Art ids, OVERLAY, NPC sprites ====================
+
+void test_DecodeTileArt_MapsIdsToSheets(void) {
+    int index = -1;
+    TEST_ASSERT_EQUAL_INT(ART_SHEET_NONE, DecodeTileArt(0, &index));
+    TEST_ASSERT_EQUAL_INT(-1, index);  // untouched for unknown ids
+    TEST_ASSERT_EQUAL_INT(ART_SHEET_NONE, DecodeTileArt(999, &index));
+    TEST_ASSERT_EQUAL_INT(ART_SHEET_TOWN, DecodeTileArt(1000, &index));
+    TEST_ASSERT_EQUAL_INT(0, index);
+    TEST_ASSERT_EQUAL_INT(ART_SHEET_TOWN, DecodeTileArt(1131, &index));
+    TEST_ASSERT_EQUAL_INT(131, index);
+    TEST_ASSERT_EQUAL_INT(ART_SHEET_NONE, DecodeTileArt(1132, &index));
+    TEST_ASSERT_EQUAL_INT(ART_SHEET_DUNGEON, DecodeTileArt(2084, &index));
+    TEST_ASSERT_EQUAL_INT(84, index);
+    TEST_ASSERT_EQUAL_INT(ART_SHEET_NONE, DecodeTileArt(2132, &index));
+    TEST_ASSERT_EQUAL_INT(ART_SHEET_NONE, DecodeTileArt(-1, &index));
+    TEST_ASSERT_EQUAL_INT(ART_SHEET_DUNGEON, DecodeTileArt(2000, NULL));
+}
+
+void test_LoadTileMap_AcceptsFourDigitTileIds(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n1025,9999\nCOLLISION\n0,0\n"
+        "WARPS\n0\nNPCS\n0\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_TRUE(LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_UINT16(1025, map.tiles[0][0]);
+    TEST_ASSERT_EQUAL_UINT16(9999, map.tiles[0][1]);
+}
+
+void test_LoadTileMap_RejectsTileIdOverMax(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 2\nHEIGHT 1\nTILES\n0,10000\nCOLLISION\n0,0\n"
+        "WARPS\n0\nNPCS\n0\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_FALSE(LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(0, map.width);
+}
+
+void test_LoadTileMap_OverlayIsOptional(void) {
+    TileMap map;
+    TEST_ASSERT_TRUE(LoadTileMap(&map, TestRoomMapPath()));
+    for (int y = 0; y < map.height; ++y) {
+        for (int x = 0; x < map.width; ++x) TEST_ASSERT_EQUAL_UINT16(0, map.overlay[y][x]);
+    }
+}
+
+void test_LoadTileMap_ParsesOverlay(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 3\nHEIGHT 2\nTILES\n1000,1000,1000\n1000,1000,1000\n"
+        "COLLISION\n0,1,0\n0,0,0\nOVERLAY\n0,1016,0\n1081,0,2082\n"
+        "WARPS\n0\nNPCS\n0\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_TRUE(LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_UINT16(0, map.overlay[0][0]);
+    TEST_ASSERT_EQUAL_UINT16(1016, map.overlay[0][1]);
+    TEST_ASSERT_EQUAL_UINT16(1081, map.overlay[1][0]);
+    TEST_ASSERT_EQUAL_UINT16(2082, map.overlay[1][2]);
+    TEST_ASSERT_EQUAL_UINT8(1, map.collision[0][1]);
+}
+
+void test_LoadTileMap_RejectsBadOverlay(void) {
+    const char *bodies[] = {
+        "OVERLAY\n0,0\nWARPS\n0\nNPCS\n0\nITEMS\n0\n",          // missing a row
+        "OVERLAY\n0,0\n0\nWARPS\n0\nNPCS\n0\nITEMS\n0\n",       // short row
+        "OVERLAY\n0,0\n0,10000\nWARPS\n0\nNPCS\n0\nITEMS\n0\n", // id over max
+        "OVERLAY\n0,0\n0,-1\nWARPS\n0\nNPCS\n0\nITEMS\n0\n",    // negative
+        "OVERLAYS\n0,0\n0,0\nWARPS\n0\nNPCS\n0\nITEMS\n0\n",    // misspelled marker
+        "OVERLAY\n0,0\n0,0\nNPCS\n0\nITEMS\n0\n",               // WARPS missing after it
+        "OVERLAY\n0,0\n0,0\n",                                  // EOF after it
+    };
+    for (size_t i = 0; i < sizeof(bodies) / sizeof(bodies[0]); ++i) {
+        char text[512];
+        snprintf(text, sizeof(text), "WIDTH 2\nHEIGHT 2\nTILES\n0,0\n0,0\nCOLLISION\n0,0\n0,0\n%s",
+                 bodies[i]);
+        const char *path = WriteTempMapFile(text);
+        TEST_ASSERT_NOT_NULL(path);
+        TileMap map;
+        TEST_ASSERT_FALSE_MESSAGE(LoadTileMap(&map, path), bodies[i]);
+        TEST_ASSERT_EQUAL_INT(0, map.width);
+    }
+}
+
+void test_LoadTileMap_NpcSpriteIsOptional(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 4\nHEIGHT 1\nTILES\n0,0,0,0\nCOLLISION\n0,0,0,0\nWARPS\n0\n"
+        "NPCS\n2\n0,0,dialogue/mayor.txt\n2,0,dialogue/child.txt,2098\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_TRUE(LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(2, map.npcCount);
+    TEST_ASSERT_EQUAL_INT(0, map.npcs[0].sprite);
+    TEST_ASSERT_EQUAL_STRING("dialogue/mayor.txt", map.npcs[0].dialogueFile);
+    TEST_ASSERT_EQUAL_INT(2098, map.npcs[1].sprite);
+    TEST_ASSERT_EQUAL_STRING("dialogue/child.txt", map.npcs[1].dialogueFile);
+}
+
+void test_LoadTileMap_RejectsBadNpcSprite(void) {
+    const char *lines[] = {
+        "0,0,dialogue/a.txt,10000",
+        "0,0,dialogue/a.txt,-1",
+        "0,0,dialogue/a.txt,abc",
+        "0,0,dialogue/a.txt,",
+        "0,0,dialogue/a.txt,1000,1",
+    };
+    for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); ++i) {
+        char text[256];
+        snprintf(text, sizeof(text),
+                 "WIDTH 1\nHEIGHT 1\nTILES\n0\nCOLLISION\n0\nWARPS\n0\nNPCS\n1\n%s\nITEMS\n0\n",
+                 lines[i]);
+        const char *path = WriteTempMapFile(text);
+        TEST_ASSERT_NOT_NULL(path);
+        TileMap map;
+        TEST_ASSERT_FALSE_MESSAGE(LoadTileMap(&map, path), lines[i]);
+    }
+}
+
+void test_LoadTileMap_AcceptsMaxNpcs(void) {
+    char text[2048];
+    int n = snprintf(text, sizeof(text),
+                     "WIDTH 24\nHEIGHT 1\nTILES\n0%s\nCOLLISION\n0%s\nWARPS\n0\nNPCS\n%d\n",
+                     ",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0",
+                     ",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0", TILEMAP_MAX_NPCS);
+    for (int i = 0; i < TILEMAP_MAX_NPCS; ++i) {
+        n += snprintf(text + n, sizeof(text) - (size_t)n, "%d,0,dialogue/a.txt,%d\n", i, 2084 + i);
+    }
+    snprintf(text + n, sizeof(text) - (size_t)n, "ITEMS\n0\n");
+    const char *path = WriteTempMapFile(text);
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_TRUE(LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(TILEMAP_MAX_NPCS, map.npcCount);
+    TEST_ASSERT_EQUAL_INT(2084 + TILEMAP_MAX_NPCS - 1, map.npcs[TILEMAP_MAX_NPCS - 1].sprite);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -3002,7 +3258,13 @@ int main(void) {
     RUN_TEST(test_LoadTileMap_EnemiesSectionIsOptional);
     RUN_TEST(test_LoadTileMap_RejectsMalformedEnemies);
     RUN_TEST(test_LoadTileMap_FailedEnemiesClearsMap);
-    RUN_TEST(test_ShippedMaps_LoadAndSpawnEveryEnemy);
+    RUN_TEST(test_ShippedMaps_UseOnlyKnownArt);
+    RUN_TEST(test_ShippedMaps_AreMonsterFree);
+    RUN_TEST(test_ShippedMaps_EveryNpcHasDialogueAndRoomToTalk);
+    RUN_TEST(test_ShippedMaps_WarpsLandSafelyAndLeadBack);
+    RUN_TEST(test_ShippedMaps_EveryShopIsReachableFromTown);
+    RUN_TEST(test_ShippedMaps_TownCentreIsANewGameSpawn);
+    RUN_TEST(test_ShippedMaps_ItemsLieOnOpenGround);
     RUN_TEST(test_InitPlayerCombat_FullHealthNoTimers);
     RUN_TEST(test_TryStartAttack_RespectsSwingAndCooldown);
     RUN_TEST(test_TryStartAttack_NotWhenDefeatedOrNull);
@@ -3028,5 +3290,14 @@ int main(void) {
     RUN_TEST(test_UpdateEnemy_NoSlideWhenPlayerIsDirectlyBehindWall);
     RUN_TEST(test_CommitAtomicWrite_SyncsAndReplaces);
     RUN_TEST(test_KenneySheets_LoadWithExpectedLayout);
+    RUN_TEST(test_DecodeTileArt_MapsIdsToSheets);
+    RUN_TEST(test_LoadTileMap_AcceptsFourDigitTileIds);
+    RUN_TEST(test_LoadTileMap_RejectsTileIdOverMax);
+    RUN_TEST(test_LoadTileMap_OverlayIsOptional);
+    RUN_TEST(test_LoadTileMap_ParsesOverlay);
+    RUN_TEST(test_LoadTileMap_RejectsBadOverlay);
+    RUN_TEST(test_LoadTileMap_NpcSpriteIsOptional);
+    RUN_TEST(test_LoadTileMap_RejectsBadNpcSprite);
+    RUN_TEST(test_LoadTileMap_AcceptsMaxNpcs);
     return UNITY_END();
 }

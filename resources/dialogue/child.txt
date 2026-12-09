@@ -1,0 +1,5 @@
+LINES
+3
+I dropped a coin down the well once. It never came back up.
+Hazel says there's a key hidden in her orchard!
+Do you think it opens a treasure chest?

@@ -1,0 +1,181 @@
+"""Layouts for Purple's maps, built by mapgen.py (see its docstring).
+
+Town terrain legend (one character per tile):
+  T forest      # dirt road     : stepping stones   . grass   * flowers
+  F fence       H building (filled by a BUILDINGS entry; must match exactly)
+  o orange tree g green tree    p pine   q orange pine   y small pine
+  b bush        w well          h beehive   W wheelbarrow   l log pile
+  x water bucket  r archery target  s crop (walkable)  m mushrooms (walkable)
+
+Interior legend:
+  # brick wall  ^ wall with banner  . floor  @ exit
+  T table  t stool  D drawers  B bookshelf  O barrel  X crate  C chest
+  A anvil  I iron work  1 sword  2 axe  3 hammer  4 shield
+  5-8 potions  9 vial
+
+NPC entries are (tileX, tileY, dialogue file, sprite art id); art ids are
+1000 + Tiny Town index or 2000 + Tiny Dungeon index (see game.h).
+"""
+
+SIGN = 1083            # tiny-town signpost
+WIZARD = 2084
+VILLAGER = 2085        # brown-haired villager
+BALD = 2086
+VIKING = 2087
+FARMHAND = 2088
+KNIGHT = 2096
+KNIGHT_VISOR = 2097
+YOUNGSTER = 2098
+LADY = 2099
+ELDER = 2100
+MERCHANT = 2111        # hooded, bearded
+GARDENER = 2112        # green headband
+
+TOWN_TERRAIN = [
+    "TTTTTTTTTTTTTTTTTTTTTTTTTTT##TTTTTTTTTTTTTTTTTTTTTTTTTTT",
+    "TTTTTTTTTTTTTTTTTTTTTTTTTTT##TTTTTTTTTTTTTTTTTTTTTTTTTTT",
+    "TTTTTTTTTTTTTTTTTTTTTTTTTTT##TTTTTTTTTTTTTTTTTTTTTTTTTTT",
+    "TTTTTT...TTTT..............##.............TTTTT...TTTTTT",
+    "TTTTTT...FFFFFb.....g...y..##..g......FFFFFF......TTTTTT",
+    "TTTT..HHHFsssF.HHHH........##....HHHH.Fh..hF.HHH....TTTT",
+    "TTTT..HHHF...F.HHHH...p....##....HHHH.F**h*F.HHH.p..TTTT",
+    "TTTT..HHHFsssF.HHHH........##..b.HHHH.F****F.HHH.....TTT",
+    "TTT.g..:.FF.FF...:...b.....##.....:...FF.FFF..:...b..TTT",
+    "TTT...############################################...TTT",
+    "TTT...############################################...TTT",
+    "TTT........................##........................TTT",
+    "TTT.FFFFFFFFF..g..p.....y..##..y.....p..g...FFFFFFFF.TTT",
+    "TTT.Fo.o.o.oF........g.....##.....g.......b.F******F.TTT",
+    "TTT.F.......F..............##...............F*b**b*F.TTT",
+    "TTT.Fo.o.o.oF..HHHHH.......##........HHHHH..F******F.TTT",
+    "TTT.F.......F..HHHHH...*########*....HHHHH..F*g****F.TTT",
+    "TTT.Fo.o.o.oF.WHHHHH.b.##########.b.xHHHHHllF******F.TTT",
+    "TTT.FFFF.FFFF....:.....##w####x##......:....FFF.FFFF.TTT",
+    "TTT..............:.....##########......:.............TTT",
+    "########################################################",
+    "########################################################",
+    "TTT.FFFFFFFFF........y.##########..FFFFFFFFFFFFFFF...TTT",
+    "TTT.F*m**b**F.g........##########..F.ss.ss.ss.ss.F...TTT",
+    "TTT.F*****m*F.......p..##########..FsssssssssssssF...TTT",
+    "TTT.FFFF.FFFF..........*########*..FFFFFFF.FFFFFFF...TTT",
+    "TTT........................##........................TTT",
+    "TTT...HHH......HHHHH.....y.##..p...HHHH....HHHH......TTT",
+    "TTT.y.HHH......HHHHH...g...##....g.HHHH....HHHH..g...TTT",
+    "TTT...HHH...b..HHHHH.......##......HHHH..b.HHHH......TTT",
+    "TTTT...:.........:.........##........:......:........TTT",
+    "TTTT..############################################..TTTT",
+    "TTTT..############################################..TTTT",
+    "TTTT.....p.......b....*....##.......*......p........TTTT",
+    "TTTT.g.........g.......*.q.##.q...m....g............TTTT",
+    "TTTTTTT.....y......m.......##.............r.r.y.TTTTTTTT",
+    "TTTTTTT.............TTTTT..##..TTTTTT...........TTTTTTTT",
+    "TTTTTTTTTTTTTTTTTTTTTTTTTTT##TTTTTTTTTTTTTTTTTTTTTTTTTTT",
+    "TTTTTTTTTTTTTTTTTTTTTTTTTTT##TTTTTTTTTTTTTTTTTTTTTTTTTTT",
+    "TTTTTTTTTTTTTTTTTTTTTTTTTTT##TTTTTTTTTTTTTTTTTTTTTTTTTTT",
+]
+
+# Each building is a two-row roof over a wall row, w tiles wide at (x, y).
+# door/windows/dormers are column offsets; "enter" makes the door a warp to
+# (interior map, spawn x, spawn y).
+TOWN_BUILDINGS = [
+    # North lane
+    dict(name="Bramble cottage", x=6, y=5, w=3, roof="red", wall="wood", door=1),
+    dict(name="Mill house", x=15, y=5, w=4, roof="grey", wall="wood", door=2,
+         windows=[1], dormers=[1]),
+    dict(name="Weaver's house", x=33, y=5, w=4, roof="red", wall="stone", door=1,
+         windows=[2]),
+    dict(name="Lookout cottage", x=45, y=5, w=3, roof="grey", wall="stone", door=1),
+    # Main street shops
+    dict(name="General store", x=15, y=15, w=5, roof="red", wall="stone", door=2,
+         windows=[1, 3], dormers=[1, 3], enter=("maps/shop_general.map", 6, 7)),
+    dict(name="Smithy", x=37, y=15, w=5, roof="grey", wall="stone", door=2,
+         windows=[1, 3], dormers=[3], enter=("maps/shop_smithy.map", 6, 7)),
+    # South lane
+    dict(name="Fern cottage", x=6, y=27, w=3, roof="grey", wall="wood", door=1),
+    dict(name="Apothecary", x=15, y=27, w=5, roof="red", wall="wood", door=2,
+         windows=[1, 3], dormers=[1], enter=("maps/shop_apothecary.map", 6, 7)),
+    dict(name="Baker's house", x=35, y=27, w=4, roof="red", wall="wood", door=2,
+         windows=[1]),
+    dict(name="Hollow end", x=43, y=27, w=4, roof="grey", wall="stone", door=1,
+         windows=[2], dormers=[2]),
+]
+
+TOWN_NPCS = [
+    # Signs
+    (26, 23, "dialogue/sign_welcome.txt", SIGN),
+    (18, 18, "dialogue/sign_general.txt", SIGN),
+    (40, 18, "dialogue/sign_smithy.txt", SIGN),
+    (18, 30, "dialogue/sign_apothecary.txt", SIGN),
+    (26, 4, "dialogue/sign_north.txt", SIGN),
+    (4, 19, "dialogue/sign_west.txt", SIGN),
+    (51, 19, "dialogue/sign_east.txt", SIGN),
+    (9, 19, "dialogue/sign_orchard.txt", SIGN),
+    # Townsfolk
+    (24, 19, "dialogue/mayor.txt", ELDER),
+    (25, 23, "dialogue/child.txt", YOUNGSTER),
+    (29, 4, "dialogue/guard_north.txt", KNIGHT),
+    (26, 35, "dialogue/guard_south.txt", KNIGHT_VISOR),
+    (39, 23, "dialogue/farmer.txt", GARDENER),
+    (8, 14, "dialogue/orchard_keeper.txt", FARMHAND),
+    (40, 7, "dialogue/beekeeper.txt", VILLAGER),
+    (48, 15, "dialogue/lady_violet.txt", LADY),
+    (49, 19, "dialogue/traveller.txt", VIKING),
+    (7, 24, "dialogue/gardener.txt", BALD),
+    (20, 11, "dialogue/miller.txt", VILLAGER),
+    (31, 30, "dialogue/baker.txt", YOUNGSTER),
+]
+
+TOWN_ITEMS = [
+    (10, 16, 1, "Rusty Key"),   # hidden among the orchard trees
+]
+
+# The way back out of each shop lands one tile below its door.
+SHOP_GENERAL = [
+    "#############",
+    "####^###^####",
+    "#BDBD..OOXXX#",
+    "#..........X#",
+    "#TTTT......O#",
+    "#...........#",
+    "#C.t......XO#",
+    "#C..........#",
+    "######@######",
+]
+
+SHOP_SMITHY = [
+    "#############",
+    "####^###^####",
+    "#1234..ODXXI#",
+    "#..........I#",
+    "#..A...A....#",
+    "#...........#",
+    "#O.........C#",
+    "#OX.......XC#",
+    "######@######",
+]
+
+SHOP_APOTHECARY = [
+    "#############",
+    "####^###^####",
+    "#BB5678BB9.B#",
+    "#...........#",
+    "#.TTTT......#",
+    "#.....t.....#",
+    "#.........O.#",
+    "#D.........C#",
+    "######@######",
+]
+
+MAPS = {
+    "town.map": dict(terrain=TOWN_TERRAIN, buildings=TOWN_BUILDINGS,
+                     npcs=TOWN_NPCS, items=TOWN_ITEMS),
+    "shop_general.map": dict(layout=SHOP_GENERAL, floor=2000,
+                             exit=("maps/town.map", 17, 18),
+                             npcs=[(5, 3, "dialogue/shopkeeper_general.txt", MERCHANT)]),
+    "shop_smithy.map": dict(layout=SHOP_SMITHY, floor=2000,
+                            exit=("maps/town.map", 39, 18),
+                            npcs=[(5, 4, "dialogue/shopkeeper_smithy.txt", VIKING)]),
+    "shop_apothecary.map": dict(layout=SHOP_APOTHECARY, floor=2048,
+                                exit=("maps/town.map", 17, 30),
+                                npcs=[(6, 4, "dialogue/shopkeeper_apothecary.txt", WIZARD)]),
+}

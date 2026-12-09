@@ -1,0 +1,6 @@
+LINES
+4
+Welcome to Tilly's! Have a look around.
+Rope, lamp oil, honey, seed packets...
+we've a bit of everything.
+Short on coin? Come back when you've earned some!

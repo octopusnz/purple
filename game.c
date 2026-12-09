@@ -189,3 +189,18 @@ void MoveActorWithBlockers(Actor *actor, float dx, float dy, const TileMap *map,
         actor->position.y = before.y;
     }
 }
+
+ArtSheet DecodeTileArt(int id, int *index)
+{
+    ArtSheet sheet = ART_SHEET_NONE;
+    int base = 0;
+    if (id >= ART_TOWN_BASE && id < ART_TOWN_BASE + ART_SHEET_TILES) {
+        sheet = ART_SHEET_TOWN;
+        base = ART_TOWN_BASE;
+    } else if (id >= ART_DUNGEON_BASE && id < ART_DUNGEON_BASE + ART_SHEET_TILES) {
+        sheet = ART_SHEET_DUNGEON;
+        base = ART_DUNGEON_BASE;
+    }
+    if (sheet != ART_SHEET_NONE && index) *index = id - base;
+    return sheet;
+}

@@ -38,7 +38,7 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
     for (int y = 0; y < s_map.height; ++y) {
         for (int x = 0; x < s_map.width; ++x) {
             int solid = (x == 0 || y == 0 || x == s_map.width - 1 || y == s_map.height - 1);
-            s_map.tiles[y][x] = (unsigned char)solid;
+            s_map.tiles[y][x] = (unsigned short)solid;
             s_map.collision[y][x] = (unsigned char)solid;
         }
     }

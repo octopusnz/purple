@@ -1,5 +1,0 @@
-LINES
-3
-Hello there, traveler! This room is still a work in progress.
-The door to the north leads to another room - go on, take a look.
-Press Enter to close this chat. See you around!

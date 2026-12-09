@@ -17,21 +17,23 @@
 #define TILEMAP_MAX_WIDTH 64
 #define TILEMAP_MAX_HEIGHT 64
 #define TILEMAP_MAX_WARPS 16
-#define TILEMAP_MAX_NPCS 8
+#define TILEMAP_MAX_NPCS 24
 #define TILEMAP_MAX_ITEMS 8
 #define TILEMAP_MAX_ENEMIES 16
 #define TILEMAP_MAX_PATH_LEN 64
 #define TILEMAP_MAX_ITEM_NAME_LEN 32
+#define TILEMAP_MAX_TILE_ID 9999  // tile/overlay/sprite ids are in [0, this]
 
 typedef struct {
     int triggerX, triggerY;                // tile coords in *this* map
-    char destMap[TILEMAP_MAX_PATH_LEN];    // resource subpath, e.g. "maps/room2.map"
+    char destMap[TILEMAP_MAX_PATH_LEN];    // resource subpath, e.g. "maps/town.map"
     int destTileX, destTileY;              // tile coords to spawn at in destMap
 } Warp;
 
 typedef struct {
     int tileX, tileY;                      // tile coords in *this* map
-    char dialogueFile[TILEMAP_MAX_PATH_LEN]; // resource subpath, e.g. "dialogue/npc1.txt"
+    char dialogueFile[TILEMAP_MAX_PATH_LEN]; // resource subpath, e.g. "dialogue/mayor.txt"
+    int sprite;                            // art id (see DecodeTileArt); 0 = default
 } Npc;
 
 typedef struct {
@@ -54,7 +56,8 @@ typedef struct {
 typedef struct {
     int width;   // 0 when unloaded/invalid
     int height;  // 0 when unloaded/invalid
-    unsigned char tiles[TILEMAP_MAX_HEIGHT][TILEMAP_MAX_WIDTH];      // visual tile id
+    unsigned short tiles[TILEMAP_MAX_HEIGHT][TILEMAP_MAX_WIDTH];     // ground art id
+    unsigned short overlay[TILEMAP_MAX_HEIGHT][TILEMAP_MAX_WIDTH];   // art drawn over ground; 0 = none
     unsigned char collision[TILEMAP_MAX_HEIGHT][TILEMAP_MAX_WIDTH];  // 0 walkable, 1 solid
     int warpCount;
     Warp warps[TILEMAP_MAX_WARPS];
@@ -76,6 +79,11 @@ typedef struct {
 // rejected, and string fields that don't fit (destMap, dialogueFile, item
 // name) are rejected rather than truncated. destMap and item names may not
 // contain ';', since both are written into the save file.
+// Tile and overlay cells are ids in [0, TILEMAP_MAX_TILE_ID]; what an id
+// looks like is the renderer's business (see DecodeTileArt in game.h).
+// An optional OVERLAY grid (same shape as TILES) may sit between COLLISION
+// and WARPS; without it the overlay is all 0. An NPC line may carry a 4th
+// field, its sprite id in [0, TILEMAP_MAX_TILE_ID]; without it sprite is 0.
 // After ITEMS, an optional ENEMIES section ("ENEMIES", a count, then one
 // "tileX,tileY,type" line each, type currently only "slime") may follow;
 // maps that end after ITEMS have no enemies. Blank lines at the end are

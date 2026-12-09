@@ -1,0 +1,5 @@
+LINES
+3
+East: the Saltmarsh Road.
+Travellers: water your horses at the well,
+not in the flower beds.

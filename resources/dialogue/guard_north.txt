@@ -1,0 +1,5 @@
+LINES
+3
+Halt! The Old Wood is closed.
+A great oak came down across the path in the last storm.
+Until it's cleared, nobody goes in. Not even you, hero.

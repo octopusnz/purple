@@ -77,4 +77,21 @@ int BoxesOverlap(Rectangle a, Rectangle b);
 void MoveActorWithBlockers(Actor *actor, float dx, float dy, const TileMap *map,
                            float tileSize, const Rectangle *blockers, int count);
 
+// Map art ids (tile, overlay and NPC sprite cells) name a tile on one of
+// the two 12x11 Kenney sheets: 1000 + n is Tiny Town tile n, 2000 + n is
+// Tiny Dungeon tile n (n = row * 12 + column). 0 means "nothing here".
+#define ART_SHEET_TILES 132
+#define ART_TOWN_BASE 1000
+#define ART_DUNGEON_BASE 2000
+
+typedef enum {
+    ART_SHEET_NONE,     // 0, or an id that names no sheet tile
+    ART_SHEET_TOWN,
+    ART_SHEET_DUNGEON
+} ArtSheet;
+
+// Which sheet art id `id` is on, writing its tile index to *index (when
+// index isn't NULL and the id is known). Unknown ids return ART_SHEET_NONE.
+ArtSheet DecodeTileArt(int id, int *index);
+
 #endif // GAME_H

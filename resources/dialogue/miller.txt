@@ -1,0 +1,4 @@
+LINES
+2
+Morning! The mill's quiet today, the wind's dropped.
+When it picks up there'll be flour for the whole town.

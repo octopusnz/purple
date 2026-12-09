@@ -1,0 +1,6 @@
+LINES
+4
+Welcome to Lilac Hollow!
+North lies the Old Wood. The roads west and east
+lead to Millford and the Saltmarsh.
+Shops line the main street. Please mind the gardens.

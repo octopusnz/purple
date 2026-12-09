@@ -1,0 +1,4 @@
+LINES
+2
+West: Millford, two days by cart.
+Leaving Lilac Hollow? Come back soon!

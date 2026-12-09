@@ -1,0 +1,4 @@
+LINES
+2
+Mushrooms and marigolds, that's my patch.
+Don't eat the red ones. Trust me on that.

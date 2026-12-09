@@ -4,8 +4,10 @@ A 2D top-down action-adventure game in C using Raylib. **In active development**
 started as a Pong clone and is being pivoted into an adventure game (tile-based maps,
 free player movement, a scrolling camera, room transitions, NPCs with dialogue, items
 with a save file), reusing its raylib setup and its heavy test/fuzz/static-analysis
-discipline. Currently: walk around a room, fight slimes with a sword, talk to an NPC,
-collect an item, and move between two connected rooms, with progress saved automatically.
+discipline. Currently: explore the town of Lilac Hollow (roads, houses, gardens, an
+orchard), chat with its townsfolk and read its signs, step inside three shops, and find a
+hidden item, with progress saved automatically. The sword and slime combat still work,
+but the town has no monsters.
 
 ## Requirements
 
@@ -88,17 +90,21 @@ After building, run the game:
 
 ## Gameplay
 
-- Walk around a room; solid tiles (walls, obstacles) block movement
-- The camera is zoomed 2× (`CAMERA_ZOOM` in `main.c`), showing about 19×9 tiles
-- Art is Kenney's Tiny Dungeon and Tiny Town pixel-art packs (16×16 tiles drawn at 2×):
-  a knight player, a wizard NPC, green slimes, brick walls, sand floors, and doorways.
-  Characters bob while walking and face left or right; the tile indices used are named
-  `ART_*` constants at the top of `main.c`
-- The camera scrolls to follow the player, clamped to the room's edges
-- Walking onto a door tile fades to black, loads the connected room, and fades back in;
-  `room1.map` and `room2.map` are connected by one door each
-- Face an NPC and press Enter to talk; press Enter again to advance each line and close
-  the dialogue box
+- A new game starts in the middle of Lilac Hollow (`maps/town.map`, 56×40 tiles): a
+  crossroads town square with a well, ringed by forest, with lanes of houses, fenced
+  vegetable and flower gardens, beehives, and an orchard
+- Solid things (buildings, trees, fences, furniture, people) block movement
+- The camera is zoomed 2× (`CAMERA_ZOOM` in `main.c`), showing about 19×9 tiles, and
+  scrolls to follow the player, clamped to the map's edges
+- Art is Kenney's Tiny Town (outdoors) and Tiny Dungeon (characters and shop interiors)
+  pixel-art packs, 16×16 tiles drawn at 2×. Characters bob while walking and face left
+  or right
+- Three shops have open doors: Tilly's General Store, Brannoc's Smithy and the Violet
+  Phial apothecary. Walking into a door fades to the shop's interior; walking out of its
+  doorway returns you to the street
+- About a dozen townsfolk and the signposts can be talked to: face one and press Enter;
+  press Enter again to advance each line and close the dialogue box. People turn to face
+  you when you talk to them from the side
 - Walk onto an item to collect it automatically; a short "Got: ..." message confirms the
   pickup, and the item count shows in the top-left corner
 - Progress (current room, spawn point, and collected items) is saved automatically after
@@ -116,10 +122,31 @@ After building, run the game:
   with full health, and the room's slimes reset
 - Slimes also come back whenever you re-enter a room. Health isn't saved: every launch
   starts at full health
+- No shipped map has enemies at the moment; the town is peaceful
 - Combat numbers (damage, speeds, timings, chase range) are constants at the top of
   `combat.h`
 - Each map places its enemies in an optional `ENEMIES` section at the end of the file, one
   `tileX,tileY,slime` line per enemy after a count (see `tilemap.h`)
+
+## Maps
+
+Maps are text files (format documented in `tilemap.h`). Their tile, overlay and NPC
+sprite cells are art ids: `1000 + n` is Tiny Town tile `n` and `2000 + n` is Tiny
+Dungeon tile `n` (`n = row × 12 + column`; see `DecodeTileArt` in `game.h`), and `0`
+means nothing. Each cell draws its ground art (`TILES`) with optional overlay art
+(`OVERLAY`: trees, fences, furniture) on top; `COLLISION` says what's solid.
+
+The shipped maps are generated, not hand-edited. `tools/mapgen/layouts.py` describes the
+town as an ASCII grid (roads, fences, trees, gardens) plus lists of buildings, NPCs, items
+and shop interiors; `tools/mapgen/mapgen.py` turns that into the `.map` files, choosing
+road edges, road corners and fence pieces from their neighbours and working out
+collision. After editing a layout, regenerate and commit the maps:
+
+```bash
+python3 tools/mapgen/mapgen.py
+```
+
+Dialogue scripts live in `resources/dialogue/` (format documented in `dialogue.h`).
 
 ## Project Structure
 
@@ -140,6 +167,7 @@ purple/
 ├── compile.sh               # Linux build script (production/debug/test/fuzz modes)
 ├── compile-mac.sh           # macOS (Homebrew) build script, same modes
 ├── .clang-tidy              # clang-tidy checks and the project headers it lints
+├── tools/mapgen/            # Map generator (mapgen.py) and the town's layouts (layouts.py)
 ├── fuzz/
 │   ├── corpus/              # Fuzzing corpus, kept between runs (local only, git-ignored)
 │   ├── fuzz_actor_move.c          # Actor movement/collision fuzzer
@@ -152,7 +180,7 @@ purple/
 ├── test/
 │   └── test.c               # Unit tests (Unity framework)
 ├── resources/
-│   ├── maps/                # Tile map files (custom text format)
+│   ├── maps/                # Tile maps: the town, its shops, and a test fixture
 │   ├── dialogue/            # Dialogue scripts (custom text format)
 │   ├── kenney/              # Art: Kenney's Tiny Dungeon and Tiny Town sheets (CC0)
 │   ├── orbitron/            # Orbitron variable font files
@@ -172,13 +200,17 @@ purple/
 
 ### Unit Tests
 
-The project includes 221 unit tests covering:
+The project includes 236 unit tests covering:
 
 - Actor movement, tile collision resolution, and walk-cycle animation
 - Combat: sword timing and reach, damage and invulnerability, knockback, enemy chasing and
-  wandering, and that every enemy in the shipped rooms can spawn
-- Tile map parsing, including the `WARPS` (room transition), `NPCS`, `ITEMS`, and optional
-  `ENEMIES` sections (valid and malformed input)
+  wandering
+- Tile map parsing, including art ids, the optional `OVERLAY` grid, the `WARPS` (room
+  transition), `NPCS` (with optional sprites), `ITEMS`, and optional `ENEMIES` sections
+  (valid and malformed input)
+- The shipped maps: only known art, no monsters, every NPC's dialogue loads and they can
+  be reached, every door lands on open ground and has a way back, every shop can be
+  entered from town, and a new game's spawn is open ground
 - Dialogue script parsing (valid and malformed input)
 - Save-game persistence (valid and malformed input)
 - Shared file helpers (line reading, strict integer/field parsing, atomic writes)
@@ -199,8 +231,8 @@ Seven libFuzzer targets provide coverage-guided testing:
 2. **fuzz_actor_animation**: Tests the walk-cycle animation state machine
 3. **fuzz_combat**: Plays fuzzer-chosen frames (movement, attacks, odd frame times)
    against enemies and checks health, timers, knockback, and that nothing ends up in a wall
-4. **fuzz_tilemap_parse**: Tests the tile map file parser (including the `WARPS`, `NPCS`,
-   `ITEMS`, and `ENEMIES` sections) against malformed input
+4. **fuzz_tilemap_parse**: Tests the tile map file parser (including the `OVERLAY`,
+   `WARPS`, `NPCS`, `ITEMS`, and `ENEMIES` sections) against malformed input
 5. **fuzz_dialogue_parse**: Tests the dialogue script parser against malformed input
 6. **fuzz_savegame_load**: Tests the save-game file parser against malformed input
 7. **fuzz_resource_path**: Tests resource path discovery

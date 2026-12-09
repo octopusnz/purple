@@ -5,7 +5,8 @@
     SPDX-License-Identifier: MIT
     File: tilemap.c
     Description: Tile map parsing, tile/box collision queries, warp (room
-                 transition) triggers, NPC placement, and item placement
+                 transition) triggers, NPC placement, item placement, and
+                 enemy spawn placement
 ========================================================================= */
 
 #include "tilemap.h"
@@ -23,10 +24,10 @@ static void ClearMap(TileMap *map)
 }
 
 // Parse exactly `width` comma-separated integers in [0, maxValue] from line
-// into out[0..width-1]. Rejects missing fields, non-numeric fields,
+// into out[0..width-1] (out is untouched on failure only up to the bad cell). Rejects missing fields, non-numeric fields,
 // out-of-range values, and any trailing garbage after the last field
 // (which also rejects extra columns).
-static int ParseRow(const char *line, int width, unsigned char *out, long maxValue)
+static int ParseRow(const char *line, int width, unsigned short *out, long maxValue)
 {
     const char *p = line;
     for (int i = 0; i < width; ++i) {
@@ -39,7 +40,7 @@ static int ParseRow(const char *line, int width, unsigned char *out, long maxVal
         char *endptr = NULL;
         long value = strtol(p, &endptr, 10);
         if (value < 0 || value > maxValue) return 0;
-        out[i] = (unsigned char)value;
+        out[i] = (unsigned short)value;
         p = endptr;
 
         while (*p == ' ' || *p == '\t') ++p;
@@ -50,6 +51,16 @@ static int ParseRow(const char *line, int width, unsigned char *out, long maxVal
             if (*p != '\0') return 0;
         }
     }
+    return 1;
+}
+
+// ParseRow into a byte grid row (collision), via a 16-bit scratch row.
+static int ParseRowBytes(const char *line, int width, unsigned char *out, long maxValue)
+{
+    unsigned short cells[TILEMAP_MAX_WIDTH];
+    if (maxValue > 255 || width > TILEMAP_MAX_WIDTH) return 0;
+    if (!ParseRow(line, width, cells, maxValue)) return 0;
+    for (int i = 0; i < width; ++i) out[i] = (unsigned char)cells[i];
     return 1;
 }
 
@@ -92,16 +103,25 @@ static int ParseWarpLine(char *line, Warp *warp)
     return 1;
 }
 
-// Parse "tileX,tileY,dialogueFile" into *npc. Rejects a wrong field count,
-// malformed/negative coordinates, and an empty or oversized dialogueFile.
+// Parse "tileX,tileY,dialogueFile[,sprite]" into *npc. Rejects a wrong
+// field count, malformed/negative coordinates, an empty or oversized
+// dialogueFile, and a sprite id outside [0, TILEMAP_MAX_TILE_ID].
 // Grid bounds are checked by LoadTileMap, as for warps.
 static int ParseNpcLine(char *line, Npc *npc)
 {
-    char *f[3];
+    char *f[4];
     Npc n;
-    if (!SplitFields(line, ',', f, 3)) return 0;
+    int fields = 1;
+    for (const char *p = line; *p; ++p) fields += (*p == ',');
+    if (fields != 3 && fields != 4) return 0;
+    if (!SplitFields(line, ',', f, fields)) return 0;
     if (!ParseNonNegative(f[0], &n.tileX) || !ParseNonNegative(f[1], &n.tileY)) return 0;
     if (!CopyBoundedString(n.dialogueFile, sizeof(n.dialogueFile), f[2])) return 0;
+    n.sprite = 0;
+    if (fields == 4 &&
+        (!ParseNonNegative(f[3], &n.sprite) || n.sprite > TILEMAP_MAX_TILE_ID)) {
+        return 0;
+    }
     *npc = n;
     return 1;
 }
@@ -124,7 +144,7 @@ static int ParseItemLine(char *line, Item *item)
     return 1;
 }
 
-// Read a section's entry-count line as a whole int in [0, max].
+// Parse "tileX,tileY,type" into *enemy (type currently only "slime").
 static int ParseEnemyLine(char *line, EnemySpawn *enemy)
 {
     char *f[3];
@@ -151,6 +171,7 @@ static int ReadLineSkippingBlank(FILE *fp, char *line, size_t size)
     return result;
 }
 
+// Read a section's entry-count line as a whole int in [0, max].
 static int ReadCount(FILE *fp, char *line, size_t size, int max, int *out)
 {
     int count = 0;
@@ -193,7 +214,7 @@ int LoadTileMap(TileMap *map, const char *path)
     }
     for (int row = 0; row < height; ++row) {
         if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
-            !ParseRow(line, width, map->tiles[row], 255)) {
+            !ParseRow(line, width, map->tiles[row], TILEMAP_MAX_TILE_ID)) {
             fclose(fp);
             ClearMap(map);
             return 0;
@@ -207,14 +228,35 @@ int LoadTileMap(TileMap *map, const char *path)
     }
     for (int row = 0; row < height; ++row) {
         if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
-            !ParseRow(line, width, map->collision[row], 1)) {
+            !ParseRowBytes(line, width, map->collision[row], 1)) {
             fclose(fp);
             ClearMap(map);
             return 0;
         }
     }
 
-    if (!ReadMarker(fp, line, sizeof(line), "WARPS")) {
+    // Optional OVERLAY grid, then the WARPS marker either way.
+    if (ReadLine(fp, line, sizeof(line)) != READLINE_OK) {
+        fclose(fp);
+        ClearMap(map);
+        return 0;
+    }
+    if (strcmp(line, "OVERLAY") == 0) {
+        for (int row = 0; row < height; ++row) {
+            if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
+                !ParseRow(line, width, map->overlay[row], TILEMAP_MAX_TILE_ID)) {
+                fclose(fp);
+                ClearMap(map);
+                return 0;
+            }
+        }
+        if (ReadLine(fp, line, sizeof(line)) != READLINE_OK) {
+            fclose(fp);
+            ClearMap(map);
+            return 0;
+        }
+    }
+    if (strcmp(line, "WARPS") != 0) {
         fclose(fp);
         ClearMap(map);
         return 0;

@@ -29,12 +29,11 @@
 #define VIEW_HEIGHT ((int)((float)SCREEN_HEIGHT / CAMERA_ZOOM))
 #define PLAYER_SPEED 3.0f
 #define FADE_DURATION 0.25f
-#define TILE_ID_DOOR 2
 #define KEY_INTERACT KEY_ENTER
 #define KEY_ATTACK KEY_SPACE
 #define FLASH_PERIOD 0.1f
 #define DIALOGUE_FONT_SIZE 22
-#define DEFAULT_MAP_PATH "maps/room1.map"
+#define DEFAULT_MAP_PATH "maps/town.map"
 #define ITEM_MARKER_RADIUS 6.0f
 #define HUD_FONT_SIZE 18
 
@@ -45,12 +44,12 @@
 #define SHEET_TILE 16.0f
 #define SHEET_COLUMNS 12
 #define ACTOR_SPRITE_SIZE 32.0f
-#define ART_FLOOR 48           // tiny-dungeon: plain sand floor
-#define ART_FLOOR_SPECKLED 49  // tiny-dungeon: sand floor with pebbles
-#define ART_WALL 40            // tiny-dungeon: grey brick
-#define ART_DOORWAY 33         // tiny-dungeon: open doorway in a stone frame
+// Maps name their own art (see DecodeTileArt); these are only for cells
+// whose id names no art, and for things maps don't place.
+#define ART_FALLBACK_FLOOR 48  // tiny-dungeon: plain sand floor
+#define ART_FALLBACK_WALL 40   // tiny-dungeon: grey brick
 #define ART_PLAYER 96          // tiny-dungeon: knight
-#define ART_NPC 84             // tiny-dungeon: wizard
+#define ART_NPC 84             // tiny-dungeon: wizard (NPCs without a sprite)
 #define ART_SLIME 108          // tiny-dungeon: green slime
 #define ART_SWORD 104          // tiny-dungeon: sword, blade pointing up
 #define ART_KEY 117            // tiny-town: key
@@ -85,9 +84,30 @@ static void DrawSheetTile(Texture2D sheet, int index, Rectangle dest, float rota
     DrawTexturePro(sheet, src, centered, origin, rotation, tint);
 }
 
-// Draws only the tiles the camera can see: a big room is mostly off screen.
-// Walls are brick, doors an open doorway, and floor is sand with a few
-// pebbly tiles scattered by a fixed per-tile hash (so they don't shimmer).
+// The sheet texture an ArtSheet names (id 0 for ART_SHEET_NONE).
+static Texture2D SheetTexture(const Art *art, ArtSheet sheet)
+{
+    if (sheet == ART_SHEET_TOWN) return art->town;
+    if (sheet == ART_SHEET_DUNGEON) return art->dungeon;
+    return (Texture2D){ 0 };
+}
+
+// Draw art id `id` into dest. Returns 0 (nothing drawn) for an id that
+// names no art or whose sheet failed to load.
+static int DrawArtId(const Art *art, int id, Rectangle dest)
+{
+    int index = 0;
+    Texture2D sheet = SheetTexture(art, DecodeTileArt(id, &index));
+    if (sheet.id == 0) return 0;
+    DrawSheetTile(sheet, index, dest, 0.0f, 0, WHITE);
+    return 1;
+}
+
+// Draws only the tiles the camera can see: a big map is mostly off screen.
+// Each cell is its ground art with its overlay art (fences, trees, roofs,
+// furniture) on top. Ground that names no art (or whose sheet is missing)
+// falls back to brick for solid cells and sand for walkable ones, or to
+// plain colours without the dungeon sheet.
 static void DrawTileMap(const TileMap *map, float tileSize, Vector2 cameraTarget, const Art *art)
 {
     int x0, y0, x1, y1;
@@ -95,24 +115,17 @@ static void DrawTileMap(const TileMap *map, float tileSize, Vector2 cameraTarget
     for (int y = y0; y <= y1; ++y) {
         for (int x = x0; x <= x1; ++x) {
             Rectangle dest = { (float)x * tileSize, (float)y * tileSize, tileSize, tileSize };
-            int isWall = map->collision[y][x] != 0;
-            int isDoor = !isWall && map->tiles[y][x] == TILE_ID_DOOR;
-            if (art->dungeon.id == 0) {
-                Color colour = isWall ? (Color){60, 60, 80, 255}
-                             : isDoor ? (Color){150, 110, 60, 255}
-                                      : (Color){20, 20, 35, 255};
-                DrawRectangleRec(dest, colour);
-                continue;
+            int isSolid = map->collision[y][x] != 0;
+            if (!DrawArtId(art, map->tiles[y][x], dest)) {
+                if (art->dungeon.id != 0) {
+                    DrawSheetTile(art->dungeon, isSolid ? ART_FALLBACK_WALL : ART_FALLBACK_FLOOR,
+                                  dest, 0.0f, 0, WHITE);
+                } else {
+                    DrawRectangleRec(dest, isSolid ? (Color){60, 60, 80, 255}
+                                                   : (Color){20, 20, 35, 255});
+                }
             }
-            int index = ART_FLOOR;
-            if (isWall) {
-                index = ART_WALL;
-            } else if (isDoor) {
-                index = ART_DOORWAY;
-            } else if (((unsigned int)x * 73856093u ^ (unsigned int)y * 19349663u) % 7u == 0u) {
-                index = ART_FLOOR_SPECKLED;
-            }
-            DrawSheetTile(art->dungeon, index, dest, 0.0f, 0, WHITE);
+            DrawArtId(art, map->overlay[y][x], dest);
         }
     }
 }
@@ -177,6 +190,23 @@ static void DrawSword(const Actor *player, const Art *art)
         ACTOR_SPRITE_SIZE
     };
     DrawSheetTile(art->dungeon, ART_SWORD, dest, rotation, 0, WHITE);
+}
+
+// An NPC as its map-chosen sprite, or the default wizard when it has none
+// (or names art that isn't loaded).
+static void DrawNpc(const Actor *actor, const Npc *npc, const Art *art)
+{
+    int index = ART_NPC;
+    Texture2D sheet = art->dungeon;
+    if (npc->sprite != 0) {
+        int spriteIndex = 0;
+        Texture2D chosen = SheetTexture(art, DecodeTileArt(npc->sprite, &spriteIndex));
+        if (chosen.id != 0) {
+            sheet = chosen;
+            index = spriteIndex;
+        }
+    }
+    DrawActorSprite(actor, sheet, index, (Color){255, 170, 80, 255});
 }
 
 // True during the "off" half of each FLASH_PERIOD while timer runs, so a
@@ -420,6 +450,14 @@ int main(void)
                 FacingTileOffset(player.facing, &fdx, &fdy);
                 const Npc *npc = FindNpcAt(&map, playerTileX + fdx, playerTileY + fdy);
                 if (npc) {
+                    // People turn to face a player talking from the side
+                    // (one frame of art, so only left/right shows); town
+                    // props such as signposts stay put.
+                    Actor *npcActor = &npcActors[npc - map.npcs];
+                    if (DecodeTileArt(npc->sprite, NULL) != ART_SHEET_TOWN) {
+                        if (player.facing == DIR_LEFT) npcActor->facing = DIR_RIGHT;
+                        if (player.facing == DIR_RIGHT) npcActor->facing = DIR_LEFT;
+                    }
                     const char *dialoguePath = FindResourceFile(npc->dialogueFile);
                     if (LoadDialogue(&activeDialogue, dialoguePath)) {
                         // A valid but empty (0-line) script has nothing to
@@ -549,7 +587,7 @@ int main(void)
         DrawTileMap(&map, TILE_SIZE, camera.target, &art);
         DrawItems(&map, TILE_SIZE, &save, &art);
         for (int i = 0; i < npcActorCount; ++i) {
-            DrawActorSprite(&npcActors[i], art.dungeon, ART_NPC, (Color){255, 170, 80, 255});
+            DrawNpc(&npcActors[i], &map.npcs[i], &art);
         }
         DrawEnemies(enemies, enemyCount, &art);
         if (!FlashHidden(playerCombat.invulnTimer)) {

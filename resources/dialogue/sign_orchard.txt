@@ -1,0 +1,5 @@
+LINES
+3
+Hazel's Orchard
+Pick-your-own on market days.
+Please don't climb the trees.
