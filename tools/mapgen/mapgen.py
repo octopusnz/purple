@@ -109,6 +109,10 @@ INTERIOR_PROPS = {
     "7": (DUNGEON + 115, True),
     "8": (DUNGEON + 116, True),
     "9": (DUNGEON + 126, True),  # vial
+    "S": (DUNGEON + 54, True),   # stove
+    "K": (DUNGEON + 55, True),   # cupboard
+    "P": (DUNGEON + 56, True),   # cooking pot
+    "R": (DUNGEON + 66, True),   # round table
 }
 WALL_BRICK = DUNGEON + 40
 WALL_BANNER = DUNGEON + 29

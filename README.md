@@ -5,8 +5,8 @@ started as a Pong clone and is being pivoted into an adventure game (tile-based 
 free player movement, a scrolling camera, room transitions, NPCs with dialogue, items
 with a save file), reusing its raylib setup and its heavy test/fuzz/static-analysis
 discipline. Currently: explore the town of Lilac Hollow (roads, houses, gardens, an
-orchard), chat with its townsfolk and read its signs, step inside three shops, and find a
-hidden item, with progress saved automatically. The sword and slime combat still work,
+orchard), chat with its townsfolk and read its signs, step inside its three shops and
+seven homes, and find a hidden item, with progress saved automatically. The sword and slime combat still work,
 but the town has no monsters.
 
 ## Requirements
@@ -85,8 +85,8 @@ After building, run the game:
 ## Controls
 
 - **Arrow Up/Down/Left/Right**: Move the player (one axis at a time, classic no-diagonal movement)
-- **Space**: Swing your sword at whatever is in front of you
-- **Enter**: Interact with an NPC you're facing, and advance/close dialogue
+- **Space**: Interact with an NPC or sign you're facing, and advance/close dialogue
+- **1**: Swing your sword at whatever is in front of you
 
 ## Gameplay
 
@@ -99,11 +99,15 @@ After building, run the game:
 - Art is Kenney's Tiny Town (outdoors) and Tiny Dungeon (characters and shop interiors)
   pixel-art packs, 16×16 tiles drawn at 2×. Characters bob while walking and face left
   or right
-- Three shops have open doors: Tilly's General Store, Brannoc's Smithy and the Violet
-  Phial apothecary. Walking into a door fades to the shop's interior; walking out of its
-  doorway returns you to the street
-- About a dozen townsfolk and the signposts can be talked to: face one and press Enter;
-  press Enter again to advance each line and close the dialogue box. People turn to face
+- Every building can be entered: three shops (Tilly's General Store, Brannoc's Smithy
+  and the Violet Phial apothecary) and seven homes, each with someone inside to talk
+  to. Walking into a door fades to the interior; walking out of its doorway returns you
+  to the street
+- Doors and garden gates are one tile wide, so walking into one slides you sideways
+  into line when you're slightly off-centre (corner assist, `MoveActorWithCornerAssist`
+  in `game.c`)
+- About a dozen townsfolk and the signposts can be talked to: face one and press Space;
+  press Space again to advance each line and close the dialogue box. People turn to face
   you when you talk to them from the side
 - Walk onto an item to collect it automatically; a short "Got: ..." message confirms the
   pickup, and the item count shows in the top-left corner
@@ -112,7 +116,7 @@ After building, run the game:
 
 ### Combat
 
-- Press Space to swing your sword. It hits anything just in front of you, and you stand
+- Press 1 to swing your sword. It hits anything just in front of you, and you stand
   still for the swing and a short cooldown after it
 - Slimes wander, chase you once you're within 5 tiles, and hurt you on contact. Two sword
   hits defeat one; each hit knocks it back
@@ -138,7 +142,7 @@ means nothing. Each cell draws its ground art (`TILES`) with optional overlay ar
 
 The shipped maps are generated, not hand-edited. `tools/mapgen/layouts.py` describes the
 town as an ASCII grid (roads, fences, trees, gardens) plus lists of buildings, NPCs, items
-and shop interiors; `tools/mapgen/mapgen.py` turns that into the `.map` files, choosing
+and the shop and home interiors; `tools/mapgen/mapgen.py` turns that into the `.map` files, choosing
 road edges, road corners and fence pieces from their neighbours and working out
 collision. After editing a layout, regenerate and commit the maps:
 
@@ -154,7 +158,8 @@ Dialogue scripts live in `resources/dialogue/` (format documented in `dialogue.h
 purple/
 ├── main.c                   # Game loop and rendering
 ├── game.c/h                 # Window-independent game rules (spawn placement, camera
-│                             # clamping, facing/tile helpers, warp triggering, NPC blocking)
+│                             # clamping, facing/tile helpers, warp triggering, NPC blocking,
+│                             # corner assist, art ids)
 ├── combat.c/h               # Window-independent combat rules (health, sword, knockback,
 │                             # invulnerability, enemy AI)
 ├── fileio.c/h               # Shared text-file helpers: line reading, strict int/field
@@ -200,17 +205,18 @@ purple/
 
 ### Unit Tests
 
-The project includes 236 unit tests covering:
+The project includes 242 unit tests covering:
 
-- Actor movement, tile collision resolution, and walk-cycle animation
+- Actor movement, tile collision resolution, corner assist through doorways, and
+  walk-cycle animation
 - Combat: sword timing and reach, damage and invulnerability, knockback, enemy chasing and
   wandering
 - Tile map parsing, including art ids, the optional `OVERLAY` grid, the `WARPS` (room
   transition), `NPCS` (with optional sprites), `ITEMS`, and optional `ENEMIES` sections
   (valid and malformed input)
 - The shipped maps: only known art, no monsters, every NPC's dialogue loads and they can
-  be reached, every door lands on open ground and has a way back, every shop can be
-  entered from town, and a new game's spawn is open ground
+  be reached, every door lands on open ground and has a way back, every shop and home
+  can be entered from town, and a new game's spawn is open ground
 - Dialogue script parsing (valid and malformed input)
 - Save-game persistence (valid and malformed input)
 - Shared file helpers (line reading, strict integer/field parsing, atomic writes)
@@ -227,7 +233,8 @@ Run tests with:
 
 Seven libFuzzer targets provide coverage-guided testing:
 
-1. **fuzz_actor_move**: Tests actor movement/collision resolution against a tile map
+1. **fuzz_actor_move**: Tests actor movement/collision resolution and corner assist
+   against a tile map
 2. **fuzz_actor_animation**: Tests the walk-cycle animation state machine
 3. **fuzz_combat**: Plays fuzzer-chosen frames (movement, attacks, odd frame times)
    against enemies and checks health, timers, knockback, and that nothing ends up in a wall

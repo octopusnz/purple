@@ -29,8 +29,8 @@
 #define VIEW_HEIGHT ((int)((float)SCREEN_HEIGHT / CAMERA_ZOOM))
 #define PLAYER_SPEED 3.0f
 #define FADE_DURATION 0.25f
-#define KEY_INTERACT KEY_ENTER
-#define KEY_ATTACK KEY_SPACE
+#define KEY_INTERACT KEY_SPACE
+#define KEY_ATTACK KEY_ONE
 #define FLASH_PERIOD 0.1f
 #define DIALOGUE_FONT_SIZE 22
 #define DEFAULT_MAP_PATH "maps/town.map"
@@ -268,7 +268,7 @@ static void DrawDialogueBox(Font font, const Dialogue *dialogue, int currentLine
         DrawTextEx(font, dialogue->lines[currentLine], (Vector2){box.x + 20.0f, box.y + 24.0f},
                    (float)DIALOGUE_FONT_SIZE, 1, WHITE);
     }
-    DrawTextEx(font, "PRESS ENTER", (Vector2){box.x + 20.0f, box.y + box.height - 32.0f},
+    DrawTextEx(font, "PRESS SPACE", (Vector2){box.x + 20.0f, box.y + box.height - 32.0f},
                (float)(DIALOGUE_FONT_SIZE - 6), 1, (Color){180, 180, 200, 255});
 }
 
@@ -420,7 +420,7 @@ int main(void)
                 npcBoxes[i] = (Rectangle){ npcActors[i].position.x, npcActors[i].position.y,
                                            npcActors[i].width, npcActors[i].height };
             }
-            MoveActorWithBlockers(&player, dx, dy, &map, TILE_SIZE, npcBoxes, npcActorCount);
+            MoveActorWithCornerAssist(&player, dx, dy, &map, TILE_SIZE, npcBoxes, npcActorCount);
             UpdateActorAnimation(&player, dx != 0.0f || dy != 0.0f, frameTime);
 
             // Enemies move (NPCs block them too), then the sword and

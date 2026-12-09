@@ -2329,7 +2329,9 @@ void test_LoadTileMap_FailedEnemiesClearsMap(void) {
 
 static const char *const SHIPPED_MAPS[] = {
     "maps/town.map", "maps/shop_general.map", "maps/shop_smithy.map",
-    "maps/shop_apothecary.map"
+    "maps/shop_apothecary.map", "maps/house_bramble.map", "maps/house_mill.map",
+    "maps/house_weaver.map", "maps/house_lookout.map", "maps/house_fern.map",
+    "maps/house_baker.map", "maps/house_hollow.map"
 };
 #define SHIPPED_MAP_COUNT (sizeof(SHIPPED_MAPS) / sizeof(SHIPPED_MAPS[0]))
 
@@ -2390,9 +2392,10 @@ void test_ShippedMaps_EveryNpcHasDialogueAndRoomToTalk(void) {
             TEST_ASSERT_NULL_MESSAGE(FindWarpAt(&map, npc->tileX, npc->tileY), npc->dialogueFile);
             // Someone must be able to stand next to them to talk.
             int reachable = 0;
-            for (Direction d = DIR_UP; d <= DIR_RIGHT; ++d) {
+            const Direction dirs[] = { DIR_DOWN, DIR_UP, DIR_LEFT, DIR_RIGHT };
+            for (size_t d = 0; d < sizeof(dirs) / sizeof(dirs[0]); ++d) {
                 int dx, dy;
-                FacingTileOffset(d, &dx, &dy);
+                FacingTileOffset(dirs[d], &dx, &dy);
                 int tx = npc->tileX + dx, ty = npc->tileY + dy;
                 if (!IsTileSolid(&map, tx, ty) && !FindNpcAt(&map, tx, ty)) reachable = 1;
             }
@@ -2427,7 +2430,7 @@ void test_ShippedMaps_WarpsLandSafelyAndLeadBack(void) {
     }
 }
 
-void test_ShippedMaps_EveryShopIsReachableFromTown(void) {
+void test_ShippedMaps_EveryInteriorIsReachableFromTown(void) {
     static TileMap town;
     LoadShippedMap(&town, "maps/town.map");
     for (size_t m = 1; m < SHIPPED_MAP_COUNT; ++m) {
@@ -3042,6 +3045,112 @@ void test_LoadTileMap_AcceptsMaxNpcs(void) {
     TEST_ASSERT_EQUAL_INT(2084 + TILEMAP_MAX_NPCS - 1, map.npcs[TILEMAP_MAX_NPCS - 1].sprite);
 }
 
+
+// ==================== Corner assist ====================
+
+// A 5x4 map whose row 1 is wall except for a one-tile opening at x=2.
+static void MakeDoorwayMap(TileMap *map) {
+    memset(map, 0, sizeof(*map));
+    map->width = 5;
+    map->height = 4;
+    for (int x = 0; x < 5; ++x) map->collision[1][x] = (x != 2);
+}
+
+// Walk `steps` frames of (dx, dy) with corner assist.
+static void WalkAssisted(Actor *a, float dx, float dy, int steps, const TileMap *map,
+                         const Rectangle *blockers, int count) {
+    for (int i = 0; i < steps; ++i) {
+        MoveActorWithCornerAssist(a, dx, dy, map, TILE_SIZE, blockers, count);
+    }
+}
+
+void test_CornerAssist_SlidesIntoDoorwayWhenOffCentre(void) {
+    TileMap map;
+    MakeDoorwayMap(&map);
+    // Standing below the opening but 10 px left of centre: a plain move up
+    // is stopped by the wall's corner.
+    Actor plain = ActorAtTile(2, 2, DIR_UP);
+    plain.position.x -= 10.0f;
+    Actor assisted = plain;
+    for (int i = 0; i < 40; ++i) MoveActor(&plain, 0.0f, -3.0f, &map, TILE_SIZE);
+    TEST_ASSERT_TRUE(plain.position.y >= 2.0f * TILE_SIZE);
+
+    WalkAssisted(&assisted, 0.0f, -3.0f, 40, &map, NULL, 0);
+    TEST_ASSERT_TRUE(assisted.position.y < 1.0f * TILE_SIZE);  // through to row 0
+    // It slid only as far as needed to fit the opening.
+    TEST_ASSERT_TRUE(assisted.position.x >= 2.0f * TILE_SIZE);
+    TEST_ASSERT_TRUE(assisted.position.x + PLAYER_SIZE <= 3.0f * TILE_SIZE);
+}
+
+void test_CornerAssist_SlidesFromEitherSide(void) {
+    TileMap map;
+    MakeDoorwayMap(&map);
+    Actor a = ActorAtTile(2, 2, DIR_UP);
+    a.position.x += 12.0f;  // right of centre, centre still in the opening's column
+    WalkAssisted(&a, 0.0f, -3.0f, 40, &map, NULL, 0);
+    TEST_ASSERT_TRUE(a.position.y < 1.0f * TILE_SIZE);
+}
+
+void test_CornerAssist_NoSlideWhenOpeningNotAhead(void) {
+    // Centre under a wall tile (x=1): nothing ahead is open, so no slide.
+    TileMap map;
+    MakeDoorwayMap(&map);
+    Actor a = ActorAtTile(1, 2, DIR_UP);
+    Vector2 start = a.position;
+    WalkAssisted(&a, 0.0f, -3.0f, 20, &map, NULL, 0);
+    TEST_ASSERT_EQUAL_FLOAT(start.x, a.position.x);
+    TEST_ASSERT_TRUE(a.position.y >= 2.0f * TILE_SIZE);
+}
+
+void test_CornerAssist_NoSlideWhenBlockerInOpening(void) {
+    TileMap map;
+    MakeDoorwayMap(&map);
+    Rectangle npc = { TileSpawnPosition(2, 1).x, TileSpawnPosition(2, 1).y,
+                      PLAYER_SIZE, PLAYER_SIZE };
+    Actor a = ActorAtTile(2, 2, DIR_UP);
+    a.position.x -= 10.0f;
+    Vector2 start = a.position;
+    WalkAssisted(&a, 0.0f, -3.0f, 20, &map, &npc, 1);
+    TEST_ASSERT_EQUAL_FLOAT(start.x, a.position.x);
+}
+
+void test_CornerAssist_UnblockedMoveIsUnchanged(void) {
+    // In the open, corner assist moves exactly like MoveActorWithBlockers.
+    TileMap map;
+    MakeOpenMap(&map, 6, 6);
+    Actor a = ActorAtTile(2, 2, DIR_UP);
+    a.position.x += 5.0f;
+    Actor b = a;
+    MoveActorWithCornerAssist(&a, 0.0f, -3.0f, &map, TILE_SIZE, NULL, 0);
+    MoveActorWithBlockers(&b, 0.0f, -3.0f, &map, TILE_SIZE, NULL, 0);
+    TEST_ASSERT_EQUAL_FLOAT(b.position.x, a.position.x);
+    TEST_ASSERT_EQUAL_FLOAT(b.position.y, a.position.y);
+}
+
+void test_CornerAssist_WorksHorizontallyAndIgnoresDiagonalsAndNull(void) {
+    // A wall column at x=1 with an opening at y=2.
+    TileMap map;
+    memset(&map, 0, sizeof(map));
+    map.width = 4;
+    map.height = 5;
+    for (int y = 0; y < 5; ++y) map.collision[y][1] = (y != 2);
+    Actor a = ActorAtTile(2, 2, DIR_LEFT);
+    a.position.y += 9.0f;
+    WalkAssisted(&a, -3.0f, 0.0f, 40, &map, NULL, 0);
+    TEST_ASSERT_TRUE(a.position.x < 1.0f * TILE_SIZE);
+
+    Actor d = ActorAtTile(2, 3, DIR_LEFT);
+    Actor e = d;
+    MoveActorWithCornerAssist(&d, -3.0f, -3.0f, &map, TILE_SIZE, NULL, 0);
+    MoveActorWithBlockers(&e, -3.0f, -3.0f, &map, TILE_SIZE, NULL, 0);
+    TEST_ASSERT_EQUAL_FLOAT(e.position.x, d.position.x);
+    TEST_ASSERT_EQUAL_FLOAT(e.position.y, d.position.y);
+
+    MoveActorWithCornerAssist(NULL, 0.0f, -3.0f, &map, TILE_SIZE, NULL, 0);
+    Actor f = ActorAtTile(2, 3, DIR_UP);
+    MoveActorWithCornerAssist(&f, 0.0f, -3.0f, NULL, TILE_SIZE, NULL, 0);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -3262,7 +3371,7 @@ int main(void) {
     RUN_TEST(test_ShippedMaps_AreMonsterFree);
     RUN_TEST(test_ShippedMaps_EveryNpcHasDialogueAndRoomToTalk);
     RUN_TEST(test_ShippedMaps_WarpsLandSafelyAndLeadBack);
-    RUN_TEST(test_ShippedMaps_EveryShopIsReachableFromTown);
+    RUN_TEST(test_ShippedMaps_EveryInteriorIsReachableFromTown);
     RUN_TEST(test_ShippedMaps_TownCentreIsANewGameSpawn);
     RUN_TEST(test_ShippedMaps_ItemsLieOnOpenGround);
     RUN_TEST(test_InitPlayerCombat_FullHealthNoTimers);
@@ -3299,5 +3408,11 @@ int main(void) {
     RUN_TEST(test_LoadTileMap_NpcSpriteIsOptional);
     RUN_TEST(test_LoadTileMap_RejectsBadNpcSprite);
     RUN_TEST(test_LoadTileMap_AcceptsMaxNpcs);
+    RUN_TEST(test_CornerAssist_SlidesIntoDoorwayWhenOffCentre);
+    RUN_TEST(test_CornerAssist_SlidesFromEitherSide);
+    RUN_TEST(test_CornerAssist_NoSlideWhenOpeningNotAhead);
+    RUN_TEST(test_CornerAssist_NoSlideWhenBlockerInOpening);
+    RUN_TEST(test_CornerAssist_UnblockedMoveIsUnchanged);
+    RUN_TEST(test_CornerAssist_WorksHorizontallyAndIgnoresDiagonalsAndNull);
     return UNITY_END();
 }

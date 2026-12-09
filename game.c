@@ -190,6 +190,60 @@ void MoveActorWithBlockers(Actor *actor, float dx, float dy, const TileMap *map,
     }
 }
 
+// True if any blocker overlaps tile (tx,ty).
+static int BlockerInTile(int tx, int ty, float tileSize, const Rectangle *blockers, int count)
+{
+    if (!blockers) return 0;
+    Rectangle tile = { (float)tx * tileSize, (float)ty * tileSize, tileSize, tileSize };
+    for (int i = 0; i < count; ++i) {
+        if (BoxesOverlap(tile, blockers[i])) return 1;
+    }
+    return 0;
+}
+
+void MoveActorWithCornerAssist(Actor *actor, float dx, float dy, const TileMap *map,
+                               float tileSize, const Rectangle *blockers, int count)
+{
+    if (!actor) return;
+    MoveActorWithBlockers(actor, dx, dy, map, tileSize, blockers, count);
+
+    int vertical = (dx == 0.0f && dy != 0.0f);
+    int horizontal = (dy == 0.0f && dx != 0.0f);
+    if (!vertical && !horizontal) return;
+    if (!map || !isfinite(tileSize) || tileSize <= 0.0f) return;
+    if (!isfinite(dx) || !isfinite(dy)) return;
+
+    // `before` isn't kept: a blocked move is one that left the actor flush
+    // against something, i.e. one more step along the axis still collides.
+    Actor probe = *actor;
+    MoveActorWithBlockers(&probe, dx, dy, map, tileSize, blockers, count);
+    float moved = vertical ? probe.position.y - actor->position.y
+                           : probe.position.x - actor->position.x;
+    if (moved != 0.0f) return;  // not blocked
+
+    float centreX = actor->position.x + actor->width / 2.0f;
+    float centreY = actor->position.y + actor->height / 2.0f;
+    int tx = (int)floorf(centreX / tileSize);
+    int ty = (int)floorf(centreY / tileSize);
+    int aheadX = tx + (horizontal ? (dx > 0.0f ? 1 : -1) : 0);
+    int aheadY = ty + (vertical ? (dy > 0.0f ? 1 : -1) : 0);
+    if (IsTileSolid(map, aheadX, aheadY)) return;
+    if (BlockerInTile(aheadX, aheadY, tileSize, blockers, count)) return;
+
+    // Slide along the other axis toward the centre line of the opening.
+    float step = fabsf(vertical ? dy : dx);
+    float offset = vertical ? ((float)tx + 0.5f) * tileSize - centreX
+                            : ((float)ty + 0.5f) * tileSize - centreY;
+    if (offset > step) offset = step;
+    if (offset < -step) offset = -step;
+    if (offset == 0.0f) return;
+    if (vertical) {
+        MoveActorWithBlockers(actor, offset, 0.0f, map, tileSize, blockers, count);
+    } else {
+        MoveActorWithBlockers(actor, 0.0f, offset, map, tileSize, blockers, count);
+    }
+}
+
 ArtSheet DecodeTileArt(int id, int *index)
 {
     ArtSheet sheet = ART_SHEET_NONE;

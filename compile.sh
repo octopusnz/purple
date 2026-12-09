@@ -493,7 +493,7 @@ elif [ "$FUZZ_MODE" = true ]; then
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_actor_move target ---"
-        clang tilemap.c actor.c fileio.c fuzz/fuzz_actor_move.c -o build/fuzz_actor_move \
+        clang game.c tilemap.c actor.c fileio.c fuzz/fuzz_actor_move.c -o build/fuzz_actor_move \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1

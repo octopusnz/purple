@@ -11,7 +11,7 @@ Interior legend:
   # brick wall  ^ wall with banner  . floor  @ exit
   T table  t stool  D drawers  B bookshelf  O barrel  X crate  C chest
   A anvil  I iron work  1 sword  2 axe  3 hammer  4 shield
-  5-8 potions  9 vial
+  5-8 potions  9 vial  S stove  K cupboard  P cooking pot  R round table
 
 NPC entries are (tileX, tileY, dialogue file, sprite art id); art ids are
 1000 + Tiny Town index or 2000 + Tiny Dungeon index (see game.h).
@@ -76,28 +76,35 @@ TOWN_TERRAIN = [
 
 # Each building is a two-row roof over a wall row, w tiles wide at (x, y).
 # door/windows/dormers are column offsets; "enter" makes the door a warp to
-# (interior map, spawn x, spawn y).
+# (interior map, spawn x, spawn y). Every building can be entered.
 TOWN_BUILDINGS = [
     # North lane
-    dict(name="Bramble cottage", x=6, y=5, w=3, roof="red", wall="wood", door=1),
+    dict(name="Bramble cottage", x=6, y=5, w=3, roof="red", wall="wood", door=1,
+         enter=("maps/house_bramble.map", 5, 6)),
     dict(name="Mill house", x=15, y=5, w=4, roof="grey", wall="wood", door=2,
-         windows=[1], dormers=[1]),
+         windows=[1], dormers=[1],
+         enter=("maps/house_mill.map", 5, 6)),
     dict(name="Weaver's house", x=33, y=5, w=4, roof="red", wall="stone", door=1,
-         windows=[2]),
-    dict(name="Lookout cottage", x=45, y=5, w=3, roof="grey", wall="stone", door=1),
+         windows=[2],
+         enter=("maps/house_weaver.map", 5, 6)),
+    dict(name="Lookout cottage", x=45, y=5, w=3, roof="grey", wall="stone", door=1,
+         enter=("maps/house_lookout.map", 5, 6)),
     # Main street shops
     dict(name="General store", x=15, y=15, w=5, roof="red", wall="stone", door=2,
          windows=[1, 3], dormers=[1, 3], enter=("maps/shop_general.map", 6, 7)),
     dict(name="Smithy", x=37, y=15, w=5, roof="grey", wall="stone", door=2,
          windows=[1, 3], dormers=[3], enter=("maps/shop_smithy.map", 6, 7)),
     # South lane
-    dict(name="Fern cottage", x=6, y=27, w=3, roof="grey", wall="wood", door=1),
+    dict(name="Fern cottage", x=6, y=27, w=3, roof="grey", wall="wood", door=1,
+         enter=("maps/house_fern.map", 5, 6)),
     dict(name="Apothecary", x=15, y=27, w=5, roof="red", wall="wood", door=2,
          windows=[1, 3], dormers=[1], enter=("maps/shop_apothecary.map", 6, 7)),
     dict(name="Baker's house", x=35, y=27, w=4, roof="red", wall="wood", door=2,
-         windows=[1]),
+         windows=[1],
+         enter=("maps/house_baker.map", 5, 6)),
     dict(name="Hollow end", x=43, y=27, w=4, roof="grey", wall="stone", door=1,
-         windows=[2], dormers=[2]),
+         windows=[2], dormers=[2],
+         enter=("maps/house_hollow.map", 5, 6)),
 ]
 
 TOWN_NPCS = [
@@ -166,6 +173,85 @@ SHOP_APOTHECARY = [
     "######@######",
 ]
 
+
+# Homes: 11 x 8, the door in the middle of the bottom wall.
+HOUSE_BRAMBLE = [
+    "###########",
+    "##^#####^##",
+    "#SKP...DD.#",
+    "#.........#",
+    "#..tTt..R.#",
+    "#.........#",
+    "#O.......C#",
+    "#####@#####",
+]
+
+HOUSE_MILL = [
+    "###########",
+    "#^#######^#",
+    "#XXOO..DKS#",
+    "#X........#",
+    "#...tTTt..#",
+    "#.........#",
+    "#OO......C#",
+    "#####@#####",
+]
+
+HOUSE_WEAVER = [
+    "###########",
+    "##^##^##^##",
+    "#DBDB...SK#",
+    "#.........#",
+    "#.R.....t.#",
+    "#......tT.#",
+    "#C........#",
+    "#####@#####",
+]
+
+HOUSE_LOOKOUT = [
+    "###########",
+    "#^#######^#",
+    "#14..C..DK#",
+    "#.........#",
+    "#..tTt....#",
+    "#.........#",
+    "#XO.....OX#",
+    "#####@#####",
+]
+
+HOUSE_FERN = [
+    "###########",
+    "##^#####^##",
+    "#KS.....BD#",
+    "#.........#",
+    "#.R....R..#",
+    "#.........#",
+    "#O.......O#",
+    "#####@#####",
+]
+
+HOUSE_BAKER = [
+    "###########",
+    "##^#####^##",
+    "#SSPK..OOX#",
+    "#........X#",
+    "#.TTT.....#",
+    "#.........#",
+    "#C...t...O#",
+    "#####@#####",
+]
+
+HOUSE_HOLLOW = [
+    "###########",
+    "#^##^#^##^#",
+    "#BBBB.BBBB#",
+    "#.........#",
+    "#..tTTt...#",
+    "#.........#",
+    "#D..R....C#",
+    "#####@#####",
+]
+
 MAPS = {
     "town.map": dict(terrain=TOWN_TERRAIN, buildings=TOWN_BUILDINGS,
                      npcs=TOWN_NPCS, items=TOWN_ITEMS),
@@ -178,4 +264,25 @@ MAPS = {
     "shop_apothecary.map": dict(layout=SHOP_APOTHECARY, floor=2048,
                                 exit=("maps/town.map", 17, 30),
                                 npcs=[(6, 4, "dialogue/shopkeeper_apothecary.txt", WIZARD)]),
+    "house_bramble.map": dict(layout=HOUSE_BRAMBLE, floor=2000,
+                              exit=("maps/town.map", 7, 8),
+                              npcs=[(4, 3, "dialogue/granny_bramble.txt", ELDER)]),
+    "house_mill.map": dict(layout=HOUSE_MILL, floor=2048,
+                           exit=("maps/town.map", 17, 8),
+                           npcs=[(7, 3, "dialogue/miller_wife.txt", FARMHAND)]),
+    "house_weaver.map": dict(layout=HOUSE_WEAVER, floor=2000,
+                             exit=("maps/town.map", 34, 8),
+                             npcs=[(3, 3, "dialogue/weaver.txt", LADY)]),
+    "house_lookout.map": dict(layout=HOUSE_LOOKOUT, floor=2048,
+                              exit=("maps/town.map", 46, 8),
+                              npcs=[(7, 4, "dialogue/old_soldier.txt", KNIGHT_VISOR)]),
+    "house_fern.map": dict(layout=HOUSE_FERN, floor=2048,
+                           exit=("maps/town.map", 7, 30),
+                           npcs=[(5, 4, "dialogue/fern.txt", GARDENER)]),
+    "house_baker.map": dict(layout=HOUSE_BAKER, floor=2048,
+                            exit=("maps/town.map", 37, 30),
+                            npcs=[(6, 3, "dialogue/baker_mum.txt", FARMHAND)]),
+    "house_hollow.map": dict(layout=HOUSE_HOLLOW, floor=2000,
+                             exit=("maps/town.map", 44, 30),
+                             npcs=[(5, 2, "dialogue/scholar.txt", WIZARD)]),
 }

@@ -1,0 +1,5 @@
+LINES
+3
+Welcome to Fern cottage! Excuse the clutter.
+I press flowers from Lady Violet's garden into books.
+This one's from the year it snowed in midsummer. Look!

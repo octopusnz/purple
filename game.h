@@ -77,6 +77,18 @@ int BoxesOverlap(Rectangle a, Rectangle b);
 void MoveActorWithBlockers(Actor *actor, float dx, float dy, const TileMap *map,
                            float tileSize, const Rectangle *blockers, int count);
 
+// MoveActorWithBlockers, with corner assist for one-tile openings (doors,
+// garden gates): when a single-axis move (only dx or only dy non-zero) is
+// blocked, and the tile straight ahead of the actor's centre is open (not
+// solid, no blocker in it), the actor slides sideways toward that tile's
+// centre line by up to the blocked step's length instead -- so walking
+// into a doorway doesn't need pixel-perfect lining up. Nothing slides when
+// the move wasn't blocked, the opening isn't in front of the actor's
+// centre, or both dx and dy are non-zero. Same NULL handling as
+// MoveActorWithBlockers.
+void MoveActorWithCornerAssist(Actor *actor, float dx, float dy, const TileMap *map,
+                               float tileSize, const Rectangle *blockers, int count);
+
 // Map art ids (tile, overlay and NPC sprite cells) name a tile on one of
 // the two 12x11 Kenney sheets: 1000 + n is Tiny Town tile n, 2000 + n is
 // Tiny Dungeon tile n (n = row * 12 + column). 0 means "nothing here".
