@@ -5,26 +5,30 @@
     SPDX-License-Identifier: MIT
     See LICENSE.txt for 3rd party library and other resource licenses.
     File: fuzz_combat.c
-    Description: Coverage-guided fuzz testing for the combat rules
+    Description: Coverage-guided fuzz testing for the combat and gold rules
 
     Runs fuzzer-chosen frames of play through the same per-frame steps as
     main.c's exploring state (combat timers, facing, attack, movement with
-    knockback, enemy AI, sword hits, contact damage) on a small fixed map
+    knockback, enemy AI, sword hits, gold drops and pickup, potions, contact
+    damage) on a small fixed map
     with walls and one NPC blocker. Enemy spawn tiles, the wander seed, each
     frame's input, and each frame's delta time (including NaN/Inf/negative)
     come from the input.
 
     Input layout:
-      [0]       enemy count (mod TILEMAP_MAX_ENEMIES + 1)
+      [0]       bits 0-6: enemy count (mod TILEMAP_MAX_ENEMIES + 1);
+                bit 7: the upgraded sword
       [1..4]    wander seed
       then 2 bytes per enemy: spawn tileX, tileY (mod map size; spawns on
                 walls are skipped by SpawnEnemies)
       then 2 bytes per frame: input (bits 0-2: direction, 0 = none,
-                1-4 = down/up/left/right; bit 3: attack), delta time
+                1-4 = down/up/left/right; bit 3: attack; bit 4: drink
+                a potion), delta time
                 (255 = NaN, 254 = +Inf, 253 = -1, else byte/1000 seconds)
 
     Invariants asserted after every frame:
-      1. Player health stays in [0, PLAYER_MAX_HEALTH] and never increases
+      1. Player health stays in [0, PLAYER_MAX_HEALTH] and only increases
+         by drinking a potion (at most POTION_HEAL, using one up)
       2. Every timer is finite, >= 0, and no longer than its full duration
       3. Player and live enemies stay finite and out of solid tiles
       4. Enemy health stays in [0, SLIME_HEALTH] and never increases;
@@ -33,12 +37,17 @@
       6. Enemy RNG state is never 0 (xorshift would get stuck)
       7. An enemy outside the NPC blocker never moves into it
       8. A defeated player can't start a swing
+      9. Gold never decreases or passes SAVEGAME_MAX_GOLD; every pile holds
+         [SLIME_GOLD_MIN, SLIME_GOLD_MAX]; piles stay within MAX_GOLD_DROPS;
+         every defeated enemy is looted unless the piles are full, and a
+         live one never is
 ========================================================================= */
 
 #include <stdint.h>
 #include <string.h>
 #include <math.h>
 #include "../combat.h"
+#include "../economy.h"
 #include "../game.h"
 
 #define MAP_W 10
@@ -97,7 +106,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     size_t off = 0;
 
     TileMap map = s_map;
-    map.enemyCount = data[off++] % (TILEMAP_MAX_ENEMIES + 1);
+    int upgradedSword = (data[off] & 0x80u) != 0;
+    map.enemyCount = (data[off++] & 0x7Fu) % (TILEMAP_MAX_ENEMIES + 1);
     unsigned int seed;
     memcpy(&seed, data + off, sizeof(seed));
     off += sizeof(seed);
@@ -126,6 +136,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     };
     PlayerCombat pc;
     InitPlayerCombat(&pc);
+    if (upgradedSword) pc.swordDamage = UPGRADED_SWORD_DAMAGE;
+    SaveGame save;
+    memset(&save, 0, sizeof(save));
+    save.potions = SAVEGAME_MAX_POTIONS;
+    GoldDrop drops[MAX_GOLD_DROPS];
+    int dropCount = 0;
 
     while (off + 2 <= size) {
         uint8_t input = data[off];
@@ -137,6 +153,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
                  : (float)dtByte / 1000.0f;
 
         int prevHealth = pc.health;
+        int prevGold = save.gold;
+        int prevPotions = save.potions;
         Enemy before[TILEMAP_MAX_ENEMIES];
         memcpy(before, enemies, sizeof(Enemy) * (size_t)enemyCount);
 
@@ -164,11 +182,32 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             UpdateEnemy(&enemies[i], &player, &map, &s_blocker, 1, dt);
         }
         ResolveSwordHits(&pc, &player, enemies, enemyCount);
+        DropGoldFromDefeated(enemies, enemyCount, drops, &dropCount, MAX_GOLD_DROPS);
+        CollectGoldDrops(drops, &dropCount, Box(&player), &save);
+        int drank = (input & 16u) ? DrinkPotion(&save, &pc) : 0;
         ResolveContactDamage(&pc, &player, enemies, enemyCount);
 
         /* ----- Invariant 1 ----- */
-        if (pc.health < 0 || pc.health > PLAYER_MAX_HEALTH || pc.health > prevHealth) {
+        int maxHealth = prevHealth + (drank ? POTION_HEAL : 0);
+        if (pc.health < 0 || pc.health > PLAYER_MAX_HEALTH || pc.health > maxHealth) {
             __builtin_trap();
+        }
+        if (save.potions != prevPotions - drank) __builtin_trap();
+
+        /* ----- Invariant 9 ----- */
+        if (save.gold < prevGold || save.gold > SAVEGAME_MAX_GOLD) __builtin_trap();
+        if (dropCount < 0 || dropCount > MAX_GOLD_DROPS) __builtin_trap();
+        for (int i = 0; i < dropCount; ++i) {
+            if (drops[i].amount < SLIME_GOLD_MIN || drops[i].amount > SLIME_GOLD_MAX) {
+                __builtin_trap();
+            }
+        }
+        for (int i = 0; i < enemyCount; ++i) {
+            if (IsEnemyAlive(&enemies[i]) && enemies[i].looted) __builtin_trap();
+            if (!IsEnemyAlive(&enemies[i]) && !enemies[i].looted &&
+                dropCount < MAX_GOLD_DROPS) {
+                __builtin_trap();
+            }
         }
         /* ----- Invariant 2 (player) ----- */
         CheckTimer(pc.attackTimer, ATTACK_DURATION);

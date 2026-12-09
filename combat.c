@@ -35,7 +35,7 @@ static Rectangle ActorRect(const Actor *actor)
 void InitPlayerCombat(PlayerCombat *pc)
 {
     if (!pc) return;
-    *pc = (PlayerCombat){ .health = PLAYER_MAX_HEALTH };
+    *pc = (PlayerCombat){ .health = PLAYER_MAX_HEALTH, .swordDamage = SWORD_DAMAGE };
 }
 
 void UpdatePlayerCombat(PlayerCombat *pc, float deltaTime)
@@ -271,11 +271,12 @@ int ResolveSwordHits(const PlayerCombat *pc, const Actor *player, Enemy *enemies
     FacingTileOffset(player->facing, &fx, &fy);
     Vector2 away = { (float)fx, (float)fy };
 
+    int damage = (pc->swordDamage > 0) ? pc->swordDamage : SWORD_DAMAGE;
     int hits = 0;
     for (int i = 0; i < count; ++i) {
         if (!IsEnemyAlive(&enemies[i])) continue;
         if (!BoxesOverlap(blade, ActorRect(&enemies[i].actor))) continue;
-        hits += HitEnemy(&enemies[i], SWORD_DAMAGE, away);
+        hits += HitEnemy(&enemies[i], damage, away);
     }
     return hits;
 }

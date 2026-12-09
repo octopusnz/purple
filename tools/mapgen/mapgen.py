@@ -4,7 +4,7 @@
 Usage: python3 tools/mapgen/mapgen.py [output dir]   (default: resources/maps)
 
 Each map is described in layouts.py as an ASCII terrain grid plus lists of
-buildings, NPCs, items and warps. This script turns that into the strict
+buildings, NPCs, items, warps and enemies. This script turns that into the strict
 .map format LoadTileMap reads (see tilemap.h):
 
   * TILES   - ground art (grass, road, floor, roofs, walls)
@@ -163,6 +163,7 @@ class Builder:
         self.warps = []
         self.npcs = []
         self.items = []
+        self.enemies = []
 
     def set(self, x, y, ground=None, overlay=None, solid=None):
         if ground is not None:
@@ -182,9 +183,12 @@ class Builder:
                  "WARPS", str(len(self.warps))]
         parts += [f"{x},{y},{dest},{dx},{dy}" for x, y, dest, dx, dy in self.warps]
         parts += ["NPCS", str(len(self.npcs))]
-        parts += [f"{x},{y},{dialogue},{sprite}" for x, y, dialogue, sprite in self.npcs]
+        parts += [",".join(str(v) for v in npc) for npc in self.npcs]
         parts += ["ITEMS", str(len(self.items))]
         parts += [f"{x},{y},{item_id},{name}" for x, y, item_id, name in self.items]
+        if self.enemies:
+            parts += ["ENEMIES", str(len(self.enemies))]
+            parts += [f"{x},{y},{kind}" for x, y, kind in self.enemies]
         with open(path, "w", newline="\n") as f:
             f.write("\n".join(parts) + "\n")
 
@@ -282,15 +286,20 @@ def stamp_building(b, grid, bld):
 
 
 def add_people(b, spec):
+    # NPCs are (x, y, dialogue, sprite) or (x, y, dialogue, sprite, shop).
     for npc in spec.get("npcs", ()):
-        x, y, dialogue, sprite = npc
+        x, y, dialogue = npc[:3]
         if b.solid[y][x]:
             raise MapError(f"NPC {dialogue} stands on a solid tile ({x},{y})")
-        b.npcs.append((x, y, dialogue, sprite))
+        b.npcs.append(tuple(npc))
     for item in spec.get("items", ()):
         b.items.append(item)
     for warp in spec.get("warps", ()):
         b.warps.append(warp)
+    for x, y, kind in spec.get("enemies", ()):
+        if b.solid[y][x]:
+            raise MapError(f"{kind} at ({x},{y}) spawns on a solid tile")
+        b.enemies.append((x, y, kind))
 
 
 # ------------------------------------------------------------ interiors
@@ -329,7 +338,7 @@ def main():
         path = os.path.join(out_dir, name)
         builder.write(path)
         print(f"wrote {path} ({builder.w}x{builder.h}, {len(builder.npcs)} NPCs, "
-              f"{len(builder.warps)} warps)")
+              f"{len(builder.warps)} warps, {len(builder.enemies)} enemies)")
 
 
 if __name__ == "__main__":

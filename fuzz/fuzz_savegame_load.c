@@ -24,6 +24,9 @@
       3. Every stored item name is a null-terminated string within its
          buffer
       4. save.mapPath is a null-terminated string within its buffer
+      5. Everything loaded can be saved back unchanged, including gold in
+         [0, SAVEGAME_MAX_GOLD] and potions in [0, SAVEGAME_MAX_POTIONS]
+         (both 0 when there's no save)
 ========================================================================= */
 
 /* Required for setenv, mkdir (POSIX.1-2001) */
@@ -78,6 +81,9 @@ static void CheckInvariants(const SaveGame *save)
      * non-empty, no ';' delimiter or line breaks, no negative values ----- */
     if (strpbrk(save->mapPath, ";\r\n")) __builtin_trap();
     if (save->spawnTileX < 0 || save->spawnTileY < 0) __builtin_trap();
+    if (save->gold < 0 || save->gold > SAVEGAME_MAX_GOLD) __builtin_trap();
+    if (save->potions < 0 || save->potions > SAVEGAME_MAX_POTIONS) __builtin_trap();
+    if (save->mapPath[0] == '\0' && (save->gold != 0 || save->potions != 0)) __builtin_trap();
     for (int i = 0; i < save->itemCount; ++i) {
         const char *name = save->items[i].name;
         if (name[0] == '\0' || strpbrk(name, ";\r\n")) __builtin_trap();

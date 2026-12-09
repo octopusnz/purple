@@ -1,5 +1,6 @@
 LINES
-3
-Halt! The Old Wood is closed.
-A great oak came down across the path in the last storm.
-Until it's cleared, nobody goes in. Not even you, hero.
+4
+The oak's cleared at last, so the Old Wood road is open.
+But something's come out of the trees. Slimes, dozens of them.
+Clear a few and they'll leave you a little gold for your trouble.
+Mind yourself, hero. They come back as soon as you turn your back.

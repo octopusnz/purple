@@ -1,0 +1,4 @@
+LINES
+2
+The Old Wood
+South: Lilac Hollow. Slimes beyond this point.

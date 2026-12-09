@@ -4,8 +4,8 @@
     Copyright (c) 2026 Jacob Doherty
     SPDX-License-Identifier: MIT
     File: savegame.c
-    Description: Save-game persistence (current room, spawn tile, collected
-                 items)
+    Description: Save-game persistence (current room, spawn tile, gold,
+                 potions, collected items)
 ========================================================================= */
 
 #include "savegame.h"
@@ -31,6 +31,18 @@ static int IsStorableField(const char *s, size_t bufferSize)
     return strpbrk(s, ";\r\n") == NULL;
 }
 
+static int IsInRange(int value, int max)
+{
+    return value >= 0 && value <= max;
+}
+
+static int CountFields(const char *line, char delim)
+{
+    int fields = 1;
+    for (const char *p = line; *p; ++p) fields += (*p == delim);
+    return fields;
+}
+
 void LoadSaveGame(SaveGame *save)
 {
     if (!save) return;
@@ -42,18 +54,27 @@ void LoadSaveGame(SaveGame *save)
     if (!fp) return;
 
     char line[SAVEGAME_LINE_BUFFER];
-    char *f[3];
+    char *f[5];
 
-    // First line: mapPath;spawnTileX;spawnTileY. Any failure here means
-    // "no save" -- *save stays zeroed rather than partially populated.
+    // First line: mapPath;spawnTileX;spawnTileY[;gold;potions]. Any failure
+    // here means "no save" -- *save stays zeroed rather than partially
+    // populated.
     SaveGame loaded;
     ClearSaveGame(&loaded);
-    if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
-        !SplitFields(line, ';', f, 3) ||
-        !IsStorableField(f[0], sizeof(loaded.mapPath)) ||
-        !CopyBoundedString(loaded.mapPath, sizeof(loaded.mapPath), f[0]) ||
-        !ParseWholeInt(f[1], &loaded.spawnTileX) || loaded.spawnTileX < 0 ||
-        !ParseWholeInt(f[2], &loaded.spawnTileY) || loaded.spawnTileY < 0) {
+    int ok = ReadLine(fp, line, sizeof(line)) == READLINE_OK;
+    int fieldCount = ok ? CountFields(line, ';') : 0;
+    ok = ok && (fieldCount == 3 || fieldCount == 5) &&
+         SplitFields(line, ';', f, fieldCount) &&
+         IsStorableField(f[0], sizeof(loaded.mapPath)) &&
+         CopyBoundedString(loaded.mapPath, sizeof(loaded.mapPath), f[0]) &&
+         ParseWholeInt(f[1], &loaded.spawnTileX) && loaded.spawnTileX >= 0 &&
+         ParseWholeInt(f[2], &loaded.spawnTileY) && loaded.spawnTileY >= 0;
+    if (ok && fieldCount == 5) {
+        ok = ParseWholeInt(f[3], &loaded.gold) && IsInRange(loaded.gold, SAVEGAME_MAX_GOLD) &&
+             ParseWholeInt(f[4], &loaded.potions) &&
+             IsInRange(loaded.potions, SAVEGAME_MAX_POTIONS);
+    }
+    if (!ok) {
         fclose(fp);
         return;
     }
@@ -85,6 +106,8 @@ void SaveSaveGame(const SaveGame *save)
     // than replacing a good save file with a corrupt one.
     if (!IsStorableField(save->mapPath, sizeof(save->mapPath))) return;
     if (save->itemCount < 0 || save->itemCount > SAVEGAME_MAX_ITEMS) return;
+    if (!IsInRange(save->gold, SAVEGAME_MAX_GOLD)) return;
+    if (!IsInRange(save->potions, SAVEGAME_MAX_POTIONS)) return;
 
     EnsureDataDirExists();
     char path[512];
@@ -93,7 +116,8 @@ void SaveSaveGame(const SaveGame *save)
     FILE *fp = BeginAtomicWrite(path, tmpPath, sizeof(tmpPath));
     if (!fp) return;
 
-    fprintf(fp, "%s;%d;%d\n", save->mapPath, save->spawnTileX, save->spawnTileY);
+    fprintf(fp, "%s;%d;%d;%d;%d\n", save->mapPath, save->spawnTileX, save->spawnTileY,
+            save->gold, save->potions);
     for (int i = 0; i < save->itemCount; ++i) {
         const SavedItem *item = &save->items[i];
         // AddSaveGameItem never stores an unstorable name, but a caller can

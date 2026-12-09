@@ -103,25 +103,28 @@ static int ParseWarpLine(char *line, Warp *warp)
     return 1;
 }
 
-// Parse "tileX,tileY,dialogueFile[,sprite]" into *npc. Rejects a wrong
-// field count, malformed/negative coordinates, an empty or oversized
-// dialogueFile, and a sprite id outside [0, TILEMAP_MAX_TILE_ID].
-// Grid bounds are checked by LoadTileMap, as for warps.
+// Parse "tileX,tileY,dialogueFile[,sprite[,shop]]" into *npc. Rejects a
+// wrong field count, malformed/negative coordinates, an empty or oversized
+// dialogueFile, a sprite id outside [0, TILEMAP_MAX_TILE_ID], and an empty
+// or oversized shop name. Grid bounds are checked by LoadTileMap, as for
+// warps.
 static int ParseNpcLine(char *line, Npc *npc)
 {
-    char *f[4];
+    char *f[5];
     Npc n;
     int fields = 1;
     for (const char *p = line; *p; ++p) fields += (*p == ',');
-    if (fields != 3 && fields != 4) return 0;
+    if (fields < 3 || fields > 5) return 0;
     if (!SplitFields(line, ',', f, fields)) return 0;
     if (!ParseNonNegative(f[0], &n.tileX) || !ParseNonNegative(f[1], &n.tileY)) return 0;
     if (!CopyBoundedString(n.dialogueFile, sizeof(n.dialogueFile), f[2])) return 0;
     n.sprite = 0;
-    if (fields == 4 &&
+    if (fields >= 4 &&
         (!ParseNonNegative(f[3], &n.sprite) || n.sprite > TILEMAP_MAX_TILE_ID)) {
         return 0;
     }
+    n.shop[0] = '\0';
+    if (fields == 5 && !CopyBoundedString(n.shop, sizeof(n.shop), f[4])) return 0;
     *npc = n;
     return 1;
 }

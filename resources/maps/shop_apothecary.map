@@ -35,6 +35,6 @@ WARPS
 6,8,maps/town.map,17,30
 NPCS
 1
-6,4,dialogue/shopkeeper_apothecary.txt,2084
+6,4,dialogue/shopkeeper_apothecary.txt,2084,apothecary
 ITEMS
 0

@@ -14,6 +14,7 @@
 #include "actor.h"
 #include "combat.h"
 #include "dialogue.h"
+#include "economy.h"
 #include "game.h"
 #include "savegame.h"
 #include "tilemap.h"
@@ -31,6 +32,7 @@
 #define FADE_DURATION 0.25f
 #define KEY_INTERACT KEY_SPACE
 #define KEY_ATTACK KEY_ONE
+#define KEY_POTION KEY_TWO
 #define FLASH_PERIOD 0.1f
 #define DIALOGUE_FONT_SIZE 22
 #define DEFAULT_MAP_PATH "maps/town.map"
@@ -53,6 +55,9 @@
 #define ART_SLIME 108          // tiny-dungeon: green slime
 #define ART_SWORD 104          // tiny-dungeon: sword, blade pointing up
 #define ART_KEY 117            // tiny-town: key
+#define ART_COIN 93            // tiny-town: gold coin
+#define ART_POTION 115         // tiny-dungeon: red potion
+#define SHOP_ROW_HEIGHT 30.0f
 
 typedef struct {
     Texture2D dungeon;  // id 0 if it failed to load: draw shapes instead
@@ -62,7 +67,8 @@ typedef struct {
 typedef enum {
     STATE_EXPLORING,
     STATE_TRANSITIONING,
-    STATE_DIALOGUE
+    STATE_DIALOGUE,
+    STATE_SHOP
 } GameState;
 
 // Draw sheet tile `index` into dest (top-left and size, world space),
@@ -240,6 +246,111 @@ static void DrawHealth(const PlayerCombat *pc)
     }
 }
 
+// Gold left by defeated enemies, as a coin on the ground.
+static void DrawGoldDrops(const GoldDrop *drops, int count, const Art *art)
+{
+    for (int i = 0; i < count; ++i) {
+        Rectangle box = drops[i].box;
+        if (art->town.id != 0) {
+            Rectangle dest = { box.x + box.width / 2.0f - SHEET_TILE, box.y + box.height / 2.0f - SHEET_TILE,
+                               SHEET_TILE * 2.0f, SHEET_TILE * 2.0f };
+            DrawSheetTile(art->town, ART_COIN, dest, 0.0f, 0, WHITE);
+        } else {
+            Vector2 center = { box.x + box.width / 2.0f, box.y + box.height / 2.0f };
+            DrawCircleV(center, ITEM_MARKER_RADIUS, (Color){240, 200, 50, 255});
+        }
+    }
+}
+
+// Gold and potions, each as an icon and a count, under the health pips.
+static void DrawPurse(Font font, const SaveGame *save, const Art *art)
+{
+    const Color text = { 220, 220, 230, 220 };
+    Rectangle coin = { 6.0f, 54.0f, 24.0f, 24.0f };
+    Rectangle potion = { 96.0f, 54.0f, 24.0f, 24.0f };
+    if (art->town.id != 0) DrawSheetTile(art->town, ART_COIN, coin, 0.0f, 0, WHITE);
+    if (art->dungeon.id != 0) DrawSheetTile(art->dungeon, ART_POTION, potion, 0.0f, 0, WHITE);
+    DrawTextEx(font, TextFormat("%d", save->gold), (Vector2){34.0f, 57.0f},
+               (float)HUD_FONT_SIZE, 1, text);
+    DrawTextEx(font, TextFormat("%d", save->potions), (Vector2){124.0f, 57.0f},
+               (float)HUD_FONT_SIZE, 1, text);
+}
+
+// What a shop row says beside the ware's name.
+static const char *WareStatus(const SaveGame *save, const Ware *ware)
+{
+    switch (CheckPurchase(save, ware)) {
+        case PURCHASE_ALREADY_OWNED: return "OWNED";
+        case PURCHASE_FULL: return ware->kind == WARE_POTION ? "FULL" : "NO ROOM";
+        default: return TextFormat("%d GOLD", ware->price);
+    }
+}
+
+// The shop menu: its wares (and a last "Leave" row), the highlighted
+// choice, the player's gold, and the result of the last purchase.
+// Screen-space, like the dialogue box.
+static void DrawShopMenu(Font font, const Shop *shop, int selection, const SaveGame *save,
+                         const char *message)
+{
+    const float fontSize = (float)DIALOGUE_FONT_SIZE;
+    const Color dim = { 180, 180, 200, 255 };
+    const Color gold = { 240, 200, 60, 255 };
+    float rows = (float)shop->wareCount + 1.0f;
+    Rectangle box = { 300.0f, 120.0f, (float)SCREEN_WIDTH - 600.0f, 150.0f + rows * SHOP_ROW_HEIGHT };
+    DrawRectangleRounded(box, 0.08f, 8, (Color){10, 10, 25, 235});
+
+    DrawTextEx(font, shop->title, (Vector2){box.x + 24.0f, box.y + 20.0f}, fontSize + 4.0f, 1, WHITE);
+    const char *purse = TextFormat("GOLD: %d", save->gold);
+    Vector2 purseSize = MeasureTextEx(font, purse, fontSize, 1);
+    DrawTextEx(font, purse, (Vector2){box.x + box.width - 24.0f - purseSize.x, box.y + 24.0f},
+               fontSize, 1, gold);
+
+    for (int i = 0; i <= shop->wareCount; ++i) {
+        float y = box.y + 70.0f + (float)i * SHOP_ROW_HEIGHT;
+        int selected = (i == selection);
+        Color color = selected ? WHITE : dim;
+        if (selected) DrawTextEx(font, ">", (Vector2){box.x + 24.0f, y}, fontSize, 1, gold);
+        if (i == shop->wareCount) {
+            DrawTextEx(font, "Leave", (Vector2){box.x + 48.0f, y}, fontSize, 1, color);
+            continue;
+        }
+        const Ware *ware = &shop->wares[i];
+        DrawTextEx(font, ware->name, (Vector2){box.x + 48.0f, y}, fontSize, 1, color);
+        const char *status = WareStatus(save, ware);
+        Vector2 size = MeasureTextEx(font, status, fontSize, 1);
+        int affordable = CheckPurchase(save, ware) != PURCHASE_NOT_ENOUGH_GOLD;
+        DrawTextEx(font, status, (Vector2){box.x + box.width - 24.0f - size.x, y}, fontSize, 1,
+                   affordable ? color : (Color){220, 90, 90, 255});
+    }
+
+    float footerY = box.y + box.height - 60.0f;
+    if (message[0]) DrawTextEx(font, message, (Vector2){box.x + 24.0f, footerY}, fontSize, 1, gold);
+    DrawTextEx(font, "UP/DOWN CHOOSE   SPACE BUY", (Vector2){box.x + 24.0f, footerY + 30.0f},
+               fontSize - 6.0f, 1, dim);
+}
+
+// The line shown after trying to buy *ware.
+static void DescribePurchase(PurchaseResult result, const Ware *ware, char *out, size_t size)
+{
+    switch (result) {
+        case PURCHASE_OK: snprintf(out, size, "Bought: %s!", ware->name); break;
+        case PURCHASE_NOT_ENOUGH_GOLD: snprintf(out, size, "Not enough gold."); break;
+        case PURCHASE_ALREADY_OWNED: snprintf(out, size, "You already have that."); break;
+        case PURCHASE_FULL:
+            snprintf(out, size, ware->kind == WARE_POTION ? "You can't carry any more potions."
+                                                          : "You can't carry any more.");
+            break;
+        default: snprintf(out, size, "That's not for sale."); break;
+    }
+}
+
+// Full health and the sword the save says the player owns.
+static void ResetPlayerCombat(PlayerCombat *pc, const SaveGame *save)
+{
+    InitPlayerCombat(pc);
+    pc->swordDamage = SwordDamageFor(save);
+}
+
 // Rebuild the stationary NPC actor list from a freshly loaded map's static
 // NPC data. NPCs don't move or animate this phase, so this only needs to
 // run once per map load (initial load and every completed transition).
@@ -344,7 +455,7 @@ int main(void)
     int npcActorCount = BuildNpcActors(&map, npcActors);
 
     PlayerCombat playerCombat;
-    InitPlayerCombat(&playerCombat);
+    ResetPlayerCombat(&playerCombat, &save);
     // Enemies respawn whenever their room is (re)loaded; the seed only
     // varies how they wander, so it's bumped per load for variety.
     unsigned int enemySeed = (unsigned int)time(NULL);
@@ -353,6 +464,9 @@ int main(void)
     // Set when the player is defeated: closing the defeat message then
     // respawns them at the room's entry point.
     int respawnPending = 0;
+    // Gold dropped in this room; left behind (lost) when the room is left.
+    GoldDrop goldDrops[MAX_GOLD_DROPS];
+    int goldDropCount = 0;
 
     // .target is set every frame below before it's ever drawn, so its
     // initial value here doesn't matter.
@@ -372,6 +486,12 @@ int main(void)
 
     Dialogue activeDialogue;
     int dialogueLine = 0;
+
+    // Talking to a shopkeeper opens their shop once their dialogue closes.
+    const Shop *pendingShop = NULL;
+    const Shop *activeShop = NULL;
+    int shopSelection = 0;
+    char shopMessage[DIALOGUE_MAX_LINE_LEN] = "";
 
     // The tile the player occupied last exploring frame. Warps fire only on
     // entering a trigger tile (see WarpTriggeredOnEnter), so starting here
@@ -429,6 +549,14 @@ int main(void)
                 UpdateEnemy(&enemies[i], &player, &map, npcBoxes, npcActorCount, frameTime);
             }
             ResolveSwordHits(&playerCombat, &player, enemies, enemyCount);
+            DropGoldFromDefeated(enemies, enemyCount, goldDrops, &goldDropCount, MAX_GOLD_DROPS);
+            Rectangle playerBox = { player.position.x, player.position.y, player.width, player.height };
+            if (CollectGoldDrops(goldDrops, &goldDropCount, playerBox, &save) > 0) {
+                SaveSaveGame(&save);
+            }
+            if (IsKeyPressed(KEY_POTION) && DrinkPotion(&save, &playerCombat)) {
+                SaveSaveGame(&save);
+            }
             ResolveContactDamage(&playerCombat, &player, enemies, enemyCount);
             if (IsPlayerDefeated(&playerCombat)) {
                 activeDialogue.lineCount = 1;
@@ -458,6 +586,7 @@ int main(void)
                         if (player.facing == DIR_LEFT) npcActor->facing = DIR_RIGHT;
                         if (player.facing == DIR_RIGHT) npcActor->facing = DIR_LEFT;
                     }
+                    pendingShop = FindShop(npc->shop);
                     const char *dialoguePath = FindResourceFile(npc->dialogueFile);
                     if (LoadDialogue(&activeDialogue, dialoguePath)) {
                         // A valid but empty (0-line) script has nothing to
@@ -468,6 +597,14 @@ int main(void)
                         }
                     } else {
                         fprintf(stderr, "Failed to load dialogue: %s\n", npc->dialogueFile);
+                    }
+                    // A shopkeeper with nothing to say still opens their shop.
+                    if (pendingShop && gameState == STATE_EXPLORING) {
+                        activeShop = pendingShop;
+                        pendingShop = NULL;
+                        shopSelection = 0;
+                        shopMessage[0] = '\0';
+                        gameState = STATE_SHOP;
                     }
                 }
             }
@@ -529,6 +666,7 @@ int main(void)
                     lastTileY = pendingSpawnTileY;
                     npcActorCount = BuildNpcActors(&map, npcActors);
                     enemyCount = SpawnEnemies(&map, enemies, TILEMAP_MAX_ENEMIES, enemySeed++);
+                    goldDropCount = 0;
                     // Don't carry a swing or knockback into the new room.
                     playerCombat.attackTimer = 0.0f;
                     playerCombat.knockbackTimer = 0.0f;
@@ -550,17 +688,44 @@ int main(void)
             } else if (!fadingOut && fadeTimer >= FADE_DURATION) {
                 gameState = STATE_EXPLORING;
             }
+        } else if (gameState == STATE_SHOP) {
+            // Input/movement are frozen; choose with up/down, buy or leave
+            // with interact. The last row is "Leave".
+            int rows = activeShop->wareCount + 1;
+            if (IsKeyPressed(KEY_UP)) shopSelection = (shopSelection + rows - 1) % rows;
+            if (IsKeyPressed(KEY_DOWN)) shopSelection = (shopSelection + 1) % rows;
+            if (IsKeyPressed(KEY_INTERACT)) {
+                if (shopSelection >= activeShop->wareCount) {
+                    activeShop = NULL;
+                    gameState = STATE_EXPLORING;
+                } else {
+                    const Ware *ware = &activeShop->wares[shopSelection];
+                    PurchaseResult result = BuyWare(&save, ware);
+                    DescribePurchase(result, ware, shopMessage, sizeof(shopMessage));
+                    if (result == PURCHASE_OK) {
+                        playerCombat.swordDamage = SwordDamageFor(&save);
+                        SaveSaveGame(&save);
+                    }
+                }
+            }
         } else {
             // STATE_DIALOGUE: input/movement are frozen; advance or close on interact.
             if (IsKeyPressed(KEY_INTERACT)) {
                 dialogueLine++;
                 if (dialogueLine >= activeDialogue.lineCount) {
                     gameState = STATE_EXPLORING;
+                    if (pendingShop) {
+                        activeShop = pendingShop;
+                        pendingShop = NULL;
+                        shopSelection = 0;
+                        shopMessage[0] = '\0';
+                        gameState = STATE_SHOP;
+                    }
                     if (respawnPending) {
                         // Back to the room's entry point at full health,
                         // reloading the room so its enemies reset too.
                         respawnPending = 0;
-                        InitPlayerCombat(&playerCombat);
+                        ResetPlayerCombat(&playerCombat, &save);
                         snprintf(pendingMapPath, sizeof(pendingMapPath), "%s", save.mapPath);
                         pendingSpawnTileX = save.spawnTileX;
                         pendingSpawnTileY = save.spawnTileY;
@@ -586,6 +751,7 @@ int main(void)
         BeginMode2D(camera);
         DrawTileMap(&map, TILE_SIZE, camera.target, &art);
         DrawItems(&map, TILE_SIZE, &save, &art);
+        DrawGoldDrops(goldDrops, goldDropCount, &art);
         for (int i = 0; i < npcActorCount; ++i) {
             DrawNpc(&npcActors[i], &map.npcs[i], &art);
         }
@@ -602,6 +768,7 @@ int main(void)
         DrawTextEx(dialogueFont, TextFormat("ITEMS: %d", save.itemCount),
                    (Vector2){10.0f, 10.0f}, (float)HUD_FONT_SIZE, 1, (Color){220, 220, 230, 220});
         DrawHealth(&playerCombat);
+        DrawPurse(dialogueFont, &save, &art);
 
         if (gameState == STATE_TRANSITIONING) {
             float progress = fadeTimer / FADE_DURATION;
@@ -611,14 +778,16 @@ int main(void)
                           (Color){0, 0, 0, (unsigned char)(alpha * 255.0f)});
         } else if (gameState == STATE_DIALOGUE) {
             DrawDialogueBox(dialogueFont, &activeDialogue, dialogueLine);
+        } else if (gameState == STATE_SHOP) {
+            DrawShopMenu(dialogueFont, activeShop, shopSelection, &save, shopMessage);
         }
 
         EndDrawing();
     }
 
     // Final safety-net save, in case the window closed between transitions
-    // (the save is otherwise kept current on every completed transition and
-    // item pickup).
+    // (the save is otherwise kept current on every completed transition,
+    // item pickup, gold pickup, purchase and potion).
     SaveSaveGame(&save);
 
     // De-Initialization

@@ -4,8 +4,8 @@
     Copyright (c) 2026 Jacob Doherty
     SPDX-License-Identifier: MIT
     File: test.c
-    Description: Unit tests for actor, combat, dialogue, resource, savegame, and
-                 tilemap modules
+    Description: Unit tests for actor, combat, dialogue, economy, resource,
+                 savegame, and tilemap modules
 ========================================================================= */
 
 #define _DEFAULT_SOURCE
@@ -15,6 +15,7 @@
 #include "../actor.h"
 #include "../combat.h"
 #include "../dialogue.h"
+#include "../economy.h"
 #include "../fileio.h"
 #include "../game.h"
 #include "../resource.h"
@@ -2328,7 +2329,7 @@ void test_LoadTileMap_FailedEnemiesClearsMap(void) {
 // ---- Shipped maps: the town and its shops ----
 
 static const char *const SHIPPED_MAPS[] = {
-    "maps/town.map", "maps/shop_general.map", "maps/shop_smithy.map",
+    "maps/town.map", "maps/old_wood.map", "maps/shop_general.map", "maps/shop_smithy.map",
     "maps/shop_apothecary.map", "maps/house_bramble.map", "maps/house_mill.map",
     "maps/house_weaver.map", "maps/house_lookout.map", "maps/house_fern.map",
     "maps/house_baker.map", "maps/house_hollow.map"
@@ -2369,12 +2370,64 @@ void test_ShippedMaps_UseOnlyKnownArt(void) {
     }
 }
 
-void test_ShippedMaps_AreMonsterFree(void) {
+void test_ShippedMaps_OnlyTheOldWoodHasMonsters(void) {
+    // Town and its buildings are safe; the Old Wood's slimes all spawn
+    // (SpawnEnemies skips any on a tile they couldn't stand on).
     static TileMap map;
+    static Enemy enemies[TILEMAP_MAX_ENEMIES];
     for (size_t m = 0; m < SHIPPED_MAP_COUNT; ++m) {
         LoadShippedMap(&map, SHIPPED_MAPS[m]);
-        TEST_ASSERT_EQUAL_INT_MESSAGE(0, map.enemyCount, SHIPPED_MAPS[m]);
+        if (strcmp(SHIPPED_MAPS[m], "maps/old_wood.map") == 0) {
+            TEST_ASSERT_TRUE(map.enemyCount > 0);
+            TEST_ASSERT_EQUAL_INT(map.enemyCount,
+                                  SpawnEnemies(&map, enemies, TILEMAP_MAX_ENEMIES, 1u));
+        } else {
+            TEST_ASSERT_EQUAL_INT_MESSAGE(0, map.enemyCount, SHIPPED_MAPS[m]);
+        }
     }
+}
+
+void test_ShippedMaps_OldWoodSlimesStartAwayFromTheRoad(void) {
+    // Arriving from town must not land within a slime's chase range.
+    static TileMap town;
+    static TileMap wood;
+    LoadShippedMap(&town, "maps/town.map");
+    LoadShippedMap(&wood, "maps/old_wood.map");
+    int warps = 0;
+    for (int i = 0; i < town.warpCount; ++i) {
+        const Warp *warp = &town.warps[i];
+        if (strcmp(warp->destMap, "maps/old_wood.map") != 0) continue;
+        warps++;
+        Vector2 arrival = TileSpawnPosition(warp->destTileX, warp->destTileY);
+        for (int e = 0; e < wood.enemyCount; ++e) {
+            Vector2 slime = TileSpawnPosition(wood.enemies[e].tileX, wood.enemies[e].tileY);
+            float dx = slime.x - arrival.x, dy = slime.y - arrival.y;
+            TEST_ASSERT_TRUE(dx * dx + dy * dy > SLIME_CHASE_RANGE * SLIME_CHASE_RANGE);
+        }
+    }
+    TEST_ASSERT_TRUE(warps > 0);
+}
+
+void test_ShippedMaps_EveryShopkeeperRunsARealShop(void) {
+    // Each shop interior's NPC names a shop FindShop knows, every shop is
+    // run by someone, and no one outside a shop sells anything.
+    static TileMap map;
+    const char *const shops[] = { "general", "smithy", "apothecary" };
+    int found[3] = { 0, 0, 0 };
+    for (size_t m = 0; m < SHIPPED_MAP_COUNT; ++m) {
+        LoadShippedMap(&map, SHIPPED_MAPS[m]);
+        int isShop = strncmp(SHIPPED_MAPS[m], "maps/shop_", 10) == 0;
+        for (int i = 0; i < map.npcCount; ++i) {
+            const char *shop = map.npcs[i].shop;
+            if (!isShop) {
+                TEST_ASSERT_EQUAL_STRING_MESSAGE("", shop, map.npcs[i].dialogueFile);
+                continue;
+            }
+            TEST_ASSERT_NOT_NULL_MESSAGE(FindShop(shop), map.npcs[i].dialogueFile);
+            for (int k = 0; k < 3; ++k) found[k] |= strcmp(shop, shops[k]) == 0;
+        }
+    }
+    for (int k = 0; k < 3; ++k) TEST_ASSERT_TRUE_MESSAGE(found[k], shops[k]);
 }
 
 void test_ShippedMaps_EveryNpcHasDialogueAndRoomToTalk(void) {
@@ -3013,7 +3066,9 @@ void test_LoadTileMap_RejectsBadNpcSprite(void) {
         "0,0,dialogue/a.txt,-1",
         "0,0,dialogue/a.txt,abc",
         "0,0,dialogue/a.txt,",
-        "0,0,dialogue/a.txt,1000,1",
+        "0,0,dialogue/a.txt,1000,",
+        "0,0,dialogue/a.txt,1000,general,1",
+        "0,0,dialogue/a.txt,1000,a_shop_name_too_long",
     };
     for (size_t i = 0; i < sizeof(lines) / sizeof(lines[0]); ++i) {
         char text[256];
@@ -3149,6 +3204,311 @@ void test_CornerAssist_WorksHorizontallyAndIgnoresDiagonalsAndNull(void) {
     MoveActorWithCornerAssist(NULL, 0.0f, -3.0f, &map, TILE_SIZE, NULL, 0);
     Actor f = ActorAtTile(2, 3, DIR_UP);
     MoveActorWithCornerAssist(&f, 0.0f, -3.0f, NULL, TILE_SIZE, NULL, 0);
+}
+
+// ==================== Gold and shops ====================
+
+void test_SaveAndLoadSaveGame_RoundTripsGoldAndPotions(void) {
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), NULL));
+    SaveGame save = {0};
+    snprintf(save.mapPath, sizeof(save.mapPath), "maps/old_wood.map");
+    save.spawnTileX = 20;
+    save.spawnTileY = 22;
+    save.gold = 137;
+    save.potions = 3;
+    AddSaveGameItem(&save, ITEM_ID_STEEL_SWORD, "Steel Sword");
+    SaveSaveGame(&save);
+
+    SaveGame loaded;
+    LoadSaveGame(&loaded);
+    TEST_ASSERT_EQUAL_STRING("maps/old_wood.map", loaded.mapPath);
+    TEST_ASSERT_EQUAL_INT(137, loaded.gold);
+    TEST_ASSERT_EQUAL_INT(3, loaded.potions);
+    TEST_ASSERT_TRUE(SaveGameHasItem(&loaded, ITEM_ID_STEEL_SWORD));
+}
+
+void test_LoadSaveGame_SaveFromBeforeGoldLoadsWithNoGold(void) {
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/town.map;27;12\n1;Rusty Key\n"));
+    SaveGame save;
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_STRING("maps/town.map", save.mapPath);
+    TEST_ASSERT_EQUAL_INT(0, save.gold);
+    TEST_ASSERT_EQUAL_INT(0, save.potions);
+    TEST_ASSERT_EQUAL_INT(1, save.itemCount);
+}
+
+void test_LoadSaveGame_RejectsBadGoldOrPotions(void) {
+    const char *firstLines[] = {
+        "maps/town.map;1;1;-1;0\n",
+        "maps/town.map;1;1;10000;0\n",
+        "maps/town.map;1;1;5;6\n",
+        "maps/town.map;1;1;5;-1\n",
+        "maps/town.map;1;1;gold;0\n",
+        "maps/town.map;1;1;5\n",          // gold without potions
+        "maps/town.map;1;1;5;0;0\n",      // a field too many
+    };
+    for (size_t i = 0; i < sizeof(firstLines) / sizeof(firstLines[0]); ++i) {
+        char home[64];
+        TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), firstLines[i]));
+        SaveGame save;
+        LoadSaveGame(&save);
+        TEST_ASSERT_EQUAL_STRING_MESSAGE("", save.mapPath, firstLines[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, save.gold, firstLines[i]);
+    }
+}
+
+void test_LoadSaveGame_AcceptsGoldAndPotionsAtTheirCaps(void) {
+    char home[64];
+    char line[64];
+    snprintf(line, sizeof(line), "maps/town.map;1;1;%d;%d\n", SAVEGAME_MAX_GOLD,
+             SAVEGAME_MAX_POTIONS);
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), line));
+    SaveGame save;
+    LoadSaveGame(&save);
+    TEST_ASSERT_EQUAL_INT(SAVEGAME_MAX_GOLD, save.gold);
+    TEST_ASSERT_EQUAL_INT(SAVEGAME_MAX_POTIONS, save.potions);
+}
+
+void test_SaveSaveGame_RefusesOutOfRangeGold(void) {
+    char home[64];
+    TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/town.map;1;1;10;0\n"));
+    SaveGame save = {0};
+    snprintf(save.mapPath, sizeof(save.mapPath), "maps/town.map");
+    save.gold = SAVEGAME_MAX_GOLD + 1;
+    SaveSaveGame(&save);
+    save.gold = 0;
+    save.potions = -1;
+    SaveSaveGame(&save);
+
+    SaveGame loaded;
+    LoadSaveGame(&loaded);
+    TEST_ASSERT_EQUAL_INT(10, loaded.gold);  // the earlier save is untouched
+}
+
+void test_LoadTileMap_ParsesNpcShop(void) {
+    const char *path = WriteTempMapFile(
+        "WIDTH 3\nHEIGHT 1\nTILES\n0,0,0\nCOLLISION\n0,0,0\nWARPS\n0\nNPCS\n2\n"
+        "0,0,dialogue/a.txt,2087,smithy\n2,0,dialogue/b.txt,2087\nITEMS\n0\n");
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_STRING("smithy", map.npcs[0].shop);
+    TEST_ASSERT_EQUAL_INT(2087, map.npcs[0].sprite);
+    TEST_ASSERT_EQUAL_STRING("", map.npcs[1].shop);
+}
+
+void test_FindShop_KnowsEachShopAndNothingElse(void) {
+    TEST_ASSERT_NOT_NULL(FindShop("general"));
+    TEST_ASSERT_NOT_NULL(FindShop("smithy"));
+    TEST_ASSERT_NOT_NULL(FindShop("apothecary"));
+    TEST_ASSERT_NULL(FindShop("bakery"));
+    TEST_ASSERT_NULL(FindShop(""));
+    TEST_ASSERT_NULL(FindShop(NULL));
+}
+
+void test_Shops_SellWhatTheyShould(void) {
+    // Every ware is priced and fits the save; one-off wares have distinct
+    // ids clear of the ids maps give items.
+    const char *const ids[] = { "general", "smithy", "apothecary" };
+    int seen[8];
+    int seenCount = 0;
+    int potions = 0, swords = 0, keepsakes = 0;
+    for (size_t s = 0; s < 3; ++s) {
+        const Shop *shop = FindShop(ids[s]);
+        TEST_ASSERT_NOT_NULL(shop);
+        TEST_ASSERT_TRUE(shop->wareCount > 0 && shop->wareCount <= SHOP_MAX_WARES);
+        for (int i = 0; i < shop->wareCount; ++i) {
+            const Ware *ware = &shop->wares[i];
+            TEST_ASSERT_TRUE(ware->price > 0);
+            TEST_ASSERT_TRUE(strlen(ware->name) < SAVEGAME_ITEM_NAME_LEN);
+            if (ware->kind == WARE_POTION) { potions++; continue; }
+            swords += ware->kind == WARE_SWORD;
+            keepsakes += ware->kind == WARE_KEEPSAKE;
+            TEST_ASSERT_TRUE(ware->itemId >= 100);
+            for (int k = 0; k < seenCount; ++k) TEST_ASSERT_NOT_EQUAL(seen[k], ware->itemId);
+            seen[seenCount++] = ware->itemId;
+        }
+    }
+    TEST_ASSERT_TRUE(potions > 0);
+    TEST_ASSERT_EQUAL_INT(1, swords);
+    TEST_ASSERT_TRUE(keepsakes > 0);
+}
+
+static const Ware *WareOfKind(const char *shopId, WareKind kind) {
+    const Shop *shop = FindShop(shopId);
+    for (int i = 0; shop && i < shop->wareCount; ++i) {
+        if (shop->wares[i].kind == kind) return &shop->wares[i];
+    }
+    return NULL;
+}
+
+void test_BuyWare_PaysAndGrantsPotion(void) {
+    const Ware *potion = WareOfKind("apothecary", WARE_POTION);
+    TEST_ASSERT_NOT_NULL(potion);
+    SaveGame save = {0};
+    save.gold = potion->price + 1;
+    TEST_ASSERT_EQUAL_INT(PURCHASE_OK, BuyWare(&save, potion));
+    TEST_ASSERT_EQUAL_INT(1, save.gold);
+    TEST_ASSERT_EQUAL_INT(1, save.potions);
+    TEST_ASSERT_EQUAL_INT(0, save.itemCount);
+}
+
+void test_BuyWare_NotEnoughGoldChangesNothing(void) {
+    const Ware *sword = WareOfKind("smithy", WARE_SWORD);
+    TEST_ASSERT_NOT_NULL(sword);
+    SaveGame save = {0};
+    save.gold = sword->price - 1;
+    TEST_ASSERT_EQUAL_INT(PURCHASE_NOT_ENOUGH_GOLD, BuyWare(&save, sword));
+    TEST_ASSERT_EQUAL_INT(sword->price - 1, save.gold);
+    TEST_ASSERT_EQUAL_INT(0, save.itemCount);
+}
+
+void test_BuyWare_OneOffWareSellsOnce(void) {
+    const Ware *sword = WareOfKind("smithy", WARE_SWORD);
+    SaveGame save = {0};
+    save.gold = sword->price * 2;
+    TEST_ASSERT_EQUAL_INT(SWORD_DAMAGE, SwordDamageFor(&save));
+    TEST_ASSERT_EQUAL_INT(PURCHASE_OK, BuyWare(&save, sword));
+    TEST_ASSERT_EQUAL_INT(sword->price, save.gold);
+    TEST_ASSERT_TRUE(SaveGameHasItem(&save, sword->itemId));
+    TEST_ASSERT_EQUAL_INT(UPGRADED_SWORD_DAMAGE, SwordDamageFor(&save));
+    TEST_ASSERT_EQUAL_INT(PURCHASE_ALREADY_OWNED, BuyWare(&save, sword));
+    TEST_ASSERT_EQUAL_INT(sword->price, save.gold);
+    TEST_ASSERT_EQUAL_INT(1, save.itemCount);
+}
+
+void test_BuyWare_RefusesWhenFull(void) {
+    const Ware *potion = WareOfKind("apothecary", WARE_POTION);
+    const Ware *rope = WareOfKind("general", WARE_KEEPSAKE);
+    SaveGame save = {0};
+    save.gold = SAVEGAME_MAX_GOLD;
+    save.potions = SAVEGAME_MAX_POTIONS;
+    TEST_ASSERT_EQUAL_INT(PURCHASE_FULL, BuyWare(&save, potion));
+    for (int i = 0; i < SAVEGAME_MAX_ITEMS; ++i) AddSaveGameItem(&save, i, "Pebble");
+    TEST_ASSERT_EQUAL_INT(PURCHASE_FULL, BuyWare(&save, rope));
+    TEST_ASSERT_EQUAL_INT(SAVEGAME_MAX_GOLD, save.gold);
+    TEST_ASSERT_EQUAL_INT(PURCHASE_INVALID, BuyWare(NULL, potion));
+    TEST_ASSERT_EQUAL_INT(PURCHASE_INVALID, BuyWare(&save, NULL));
+}
+
+void test_AddGold_StopsAtTheCap(void) {
+    SaveGame save = {0};
+    TEST_ASSERT_EQUAL_INT(5, AddGold(&save, 5));
+    TEST_ASSERT_EQUAL_INT(0, AddGold(&save, 0));
+    TEST_ASSERT_EQUAL_INT(0, AddGold(&save, -3));
+    save.gold = SAVEGAME_MAX_GOLD - 2;
+    TEST_ASSERT_EQUAL_INT(2, AddGold(&save, 10));
+    TEST_ASSERT_EQUAL_INT(SAVEGAME_MAX_GOLD, save.gold);
+    TEST_ASSERT_EQUAL_INT(0, AddGold(&save, 1));
+    TEST_ASSERT_EQUAL_INT(0, AddGold(NULL, 1));
+}
+
+void test_DrinkPotion_HealsOnlyWhenHurt(void) {
+    SaveGame save = {0};
+    PlayerCombat pc;
+    InitPlayerCombat(&pc);
+    save.potions = 2;
+    TEST_ASSERT_FALSE(DrinkPotion(&save, &pc));  // full health: keep it
+    TEST_ASSERT_EQUAL_INT(2, save.potions);
+
+    pc.health = PLAYER_MAX_HEALTH - 1;
+    TEST_ASSERT_TRUE(DrinkPotion(&save, &pc));
+    TEST_ASSERT_EQUAL_INT(PLAYER_MAX_HEALTH, pc.health);  // never over max
+    TEST_ASSERT_EQUAL_INT(1, save.potions);
+
+    pc.health = 1;
+    TEST_ASSERT_TRUE(DrinkPotion(&save, &pc));
+    TEST_ASSERT_EQUAL_INT(1 + POTION_HEAL, pc.health);
+    TEST_ASSERT_FALSE(DrinkPotion(&save, &pc));  // none left
+
+    save.potions = 1;
+    pc.health = 0;
+    TEST_ASSERT_FALSE(DrinkPotion(&save, &pc));  // defeated
+    TEST_ASSERT_FALSE(DrinkPotion(NULL, &pc));
+    TEST_ASSERT_FALSE(DrinkPotion(&save, NULL));
+}
+
+void test_SlimeGoldAmount_StaysInRange(void) {
+    unsigned int rng = 12345u;
+    int seenMin = 0, seenMax = 0;
+    for (int i = 0; i < 1000; ++i) {
+        int amount = SlimeGoldAmount(&rng);
+        TEST_ASSERT_TRUE(amount >= SLIME_GOLD_MIN && amount <= SLIME_GOLD_MAX);
+        seenMin |= amount == SLIME_GOLD_MIN;
+        seenMax |= amount == SLIME_GOLD_MAX;
+    }
+    TEST_ASSERT_TRUE(seenMin && seenMax);
+    TEST_ASSERT_EQUAL_INT(SLIME_GOLD_MIN, SlimeGoldAmount(NULL));
+}
+
+void test_DropGoldFromDefeated_DropsOncePerEnemy(void) {
+    Enemy enemies[3] = { SlimeAtTile(2, 2), SlimeAtTile(5, 5), SlimeAtTile(8, 8) };
+    enemies[0].health = 0;
+    enemies[2].health = 0;
+    GoldDrop drops[MAX_GOLD_DROPS];
+    int count = 0;
+    TEST_ASSERT_EQUAL_INT(2, DropGoldFromDefeated(enemies, 3, drops, &count, MAX_GOLD_DROPS));
+    TEST_ASSERT_EQUAL_INT(2, count);
+    TEST_ASSERT_TRUE(drops[0].amount >= SLIME_GOLD_MIN && drops[0].amount <= SLIME_GOLD_MAX);
+    // Centred on the slime it came from.
+    float cx = enemies[0].actor.position.x + enemies[0].actor.width / 2.0f;
+    TEST_ASSERT_EQUAL_FLOAT(cx, drops[0].box.x + drops[0].box.width / 2.0f);
+    TEST_ASSERT_EQUAL_INT(0, DropGoldFromDefeated(enemies, 3, drops, &count, MAX_GOLD_DROPS));
+    TEST_ASSERT_EQUAL_INT(2, count);
+}
+
+void test_DropGoldFromDefeated_WaitsForRoom(void) {
+    Enemy enemies[2] = { SlimeAtTile(2, 2), SlimeAtTile(5, 5) };
+    enemies[0].health = 0;
+    enemies[1].health = 0;
+    GoldDrop drops[1];
+    int count = 0;
+    TEST_ASSERT_EQUAL_INT(1, DropGoldFromDefeated(enemies, 2, drops, &count, 1));
+    TEST_ASSERT_FALSE(enemies[1].looted);  // still owed its gold
+    count = 0;
+    TEST_ASSERT_EQUAL_INT(1, DropGoldFromDefeated(enemies, 2, drops, &count, 1));
+    TEST_ASSERT_TRUE(enemies[1].looted);
+    TEST_ASSERT_EQUAL_INT(0, DropGoldFromDefeated(NULL, 2, drops, &count, 1));
+}
+
+void test_CollectGoldDrops_PicksUpOnlyWhatThePlayerTouches(void) {
+    GoldDrop drops[2] = {
+        { { 10.0f, 10.0f, GOLD_DROP_SIZE, GOLD_DROP_SIZE }, 3 },
+        { { 200.0f, 200.0f, GOLD_DROP_SIZE, GOLD_DROP_SIZE }, 4 },
+    };
+    int count = 2;
+    SaveGame save = {0};
+    Rectangle player = { 0.0f, 0.0f, PLAYER_SIZE, PLAYER_SIZE };
+    TEST_ASSERT_EQUAL_INT(3, CollectGoldDrops(drops, &count, player, &save));
+    TEST_ASSERT_EQUAL_INT(3, save.gold);
+    TEST_ASSERT_EQUAL_INT(1, count);
+    TEST_ASSERT_EQUAL_INT(4, drops[0].amount);  // the far pile stays
+    TEST_ASSERT_EQUAL_INT(0, CollectGoldDrops(drops, &count, player, &save));
+}
+
+void test_CollectGoldDrops_FullPurseStillClearsThePile(void) {
+    GoldDrop drops[1] = { { { 0.0f, 0.0f, GOLD_DROP_SIZE, GOLD_DROP_SIZE }, 5 } };
+    int count = 1;
+    SaveGame save = {0};
+    save.gold = SAVEGAME_MAX_GOLD;
+    Rectangle player = { 0.0f, 0.0f, PLAYER_SIZE, PLAYER_SIZE };
+    CollectGoldDrops(drops, &count, player, &save);
+    TEST_ASSERT_EQUAL_INT(0, count);
+    TEST_ASSERT_EQUAL_INT(SAVEGAME_MAX_GOLD, save.gold);
+}
+
+void test_ResolveSwordHits_UsesTheSwordsDamage(void) {
+    PlayerCombat pc;
+    InitPlayerCombat(&pc);
+    TEST_ASSERT_EQUAL_INT(SWORD_DAMAGE, pc.swordDamage);
+    pc.swordDamage = UPGRADED_SWORD_DAMAGE;
+    Actor player = ActorAtTile(5, 5, DIR_RIGHT);
+    Enemy enemies[1] = { SlimeAtTile(6, 5) };
+    TryStartAttack(&pc);
+    TEST_ASSERT_EQUAL_INT(1, ResolveSwordHits(&pc, &player, enemies, 1));
+    TEST_ASSERT_FALSE(IsEnemyAlive(&enemies[0]));  // one swing kills a slime
 }
 
 int main(void) {
@@ -3368,7 +3728,9 @@ int main(void) {
     RUN_TEST(test_LoadTileMap_RejectsMalformedEnemies);
     RUN_TEST(test_LoadTileMap_FailedEnemiesClearsMap);
     RUN_TEST(test_ShippedMaps_UseOnlyKnownArt);
-    RUN_TEST(test_ShippedMaps_AreMonsterFree);
+    RUN_TEST(test_ShippedMaps_OnlyTheOldWoodHasMonsters);
+    RUN_TEST(test_ShippedMaps_OldWoodSlimesStartAwayFromTheRoad);
+    RUN_TEST(test_ShippedMaps_EveryShopkeeperRunsARealShop);
     RUN_TEST(test_ShippedMaps_EveryNpcHasDialogueAndRoomToTalk);
     RUN_TEST(test_ShippedMaps_WarpsLandSafelyAndLeadBack);
     RUN_TEST(test_ShippedMaps_EveryInteriorIsReachableFromTown);
@@ -3414,5 +3776,28 @@ int main(void) {
     RUN_TEST(test_CornerAssist_NoSlideWhenBlockerInOpening);
     RUN_TEST(test_CornerAssist_UnblockedMoveIsUnchanged);
     RUN_TEST(test_CornerAssist_WorksHorizontallyAndIgnoresDiagonalsAndNull);
+
+    // Gold and shops
+    RUN_TEST(test_SaveAndLoadSaveGame_RoundTripsGoldAndPotions);
+    RUN_TEST(test_LoadSaveGame_SaveFromBeforeGoldLoadsWithNoGold);
+    RUN_TEST(test_LoadSaveGame_RejectsBadGoldOrPotions);
+    RUN_TEST(test_LoadSaveGame_AcceptsGoldAndPotionsAtTheirCaps);
+    RUN_TEST(test_SaveSaveGame_RefusesOutOfRangeGold);
+    RUN_TEST(test_LoadTileMap_ParsesNpcShop);
+    RUN_TEST(test_FindShop_KnowsEachShopAndNothingElse);
+    RUN_TEST(test_Shops_SellWhatTheyShould);
+    RUN_TEST(test_BuyWare_PaysAndGrantsPotion);
+    RUN_TEST(test_BuyWare_NotEnoughGoldChangesNothing);
+    RUN_TEST(test_BuyWare_OneOffWareSellsOnce);
+    RUN_TEST(test_BuyWare_RefusesWhenFull);
+    RUN_TEST(test_AddGold_StopsAtTheCap);
+    RUN_TEST(test_DrinkPotion_HealsOnlyWhenHurt);
+    RUN_TEST(test_SlimeGoldAmount_StaysInRange);
+    RUN_TEST(test_DropGoldFromDefeated_DropsOncePerEnemy);
+    RUN_TEST(test_DropGoldFromDefeated_WaitsForRoom);
+    RUN_TEST(test_CollectGoldDrops_PicksUpOnlyWhatThePlayerTouches);
+    RUN_TEST(test_CollectGoldDrops_FullPurseStillClearsThePile);
+    RUN_TEST(test_ResolveSwordHits_UsesTheSwordsDamage);
+
     return UNITY_END();
 }

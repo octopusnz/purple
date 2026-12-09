@@ -22,6 +22,7 @@
 #define TILEMAP_MAX_ENEMIES 16
 #define TILEMAP_MAX_PATH_LEN 64
 #define TILEMAP_MAX_ITEM_NAME_LEN 32
+#define TILEMAP_MAX_SHOP_LEN 16
 #define TILEMAP_MAX_TILE_ID 9999  // tile/overlay/sprite ids are in [0, this]
 
 typedef struct {
@@ -34,6 +35,7 @@ typedef struct {
     int tileX, tileY;                      // tile coords in *this* map
     char dialogueFile[TILEMAP_MAX_PATH_LEN]; // resource subpath, e.g. "dialogue/mayor.txt"
     int sprite;                            // art id (see DecodeTileArt); 0 = default
+    char shop[TILEMAP_MAX_SHOP_LEN];       // shop they run (see FindShop); "" = none
 } Npc;
 
 typedef struct {
@@ -84,6 +86,9 @@ typedef struct {
 // An optional OVERLAY grid (same shape as TILES) may sit between COLLISION
 // and WARPS; without it the overlay is all 0. An NPC line may carry a 4th
 // field, its sprite id in [0, TILEMAP_MAX_TILE_ID]; without it sprite is 0.
+// After the sprite, a 5th field may name the shop the NPC runs (non-empty,
+// shorter than TILEMAP_MAX_SHOP_LEN); without it shop is "". The name isn't
+// checked against the shop list here (see FindShop in economy.h).
 // After ITEMS, an optional ENEMIES section ("ENEMIES", a count, then one
 // "tileX,tileY,type" line each, type currently only "slime") may follow;
 // maps that end after ITEMS have no enemies. Blank lines at the end are

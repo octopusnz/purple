@@ -4,8 +4,8 @@
     Copyright (c) 2026 Jacob Doherty
     SPDX-License-Identifier: MIT
     File: savegame.h
-    Description: Save-game persistence (current room, spawn tile, collected
-                 items)
+    Description: Save-game persistence (current room, spawn tile, gold,
+                 potions, collected items)
 ========================================================================= */
 
 #ifndef SAVEGAME_H
@@ -14,6 +14,8 @@
 #define SAVEGAME_MAX_ITEMS 32
 #define SAVEGAME_MAP_PATH_LEN 64
 #define SAVEGAME_ITEM_NAME_LEN 32
+#define SAVEGAME_MAX_GOLD 9999
+#define SAVEGAME_MAX_POTIONS 5
 
 typedef struct {
     int itemId;
@@ -24,12 +26,17 @@ typedef struct {
     char mapPath[SAVEGAME_MAP_PATH_LEN];  // empty string ("") if no save exists yet
     int spawnTileX;
     int spawnTileY;
+    int gold;     // in [0, SAVEGAME_MAX_GOLD]
+    int potions;  // in [0, SAVEGAME_MAX_POTIONS]
     int itemCount;
     SavedItem items[SAVEGAME_MAX_ITEMS];
 } SaveGame;
 
-// Load the save from persistent storage. A missing file, or a malformed
-// first line, leaves *save zeroed (mapPath[0] == '\0'), meaning "no save
+// Load the save from persistent storage. The first line is
+// "mapPath;spawnTileX;spawnTileY;gold;potions" (saves written before gold
+// existed end after spawnTileY, and load with no gold or potions). A
+// missing file, or a malformed first line (including gold or potions out
+// of range), leaves *save zeroed (mapPath[0] == '\0'), meaning "no save
 // yet" -- callers fall back to default startup state. Malformed item lines
 // after a valid first line are skipped, not fatal.
 void LoadSaveGame(SaveGame *save);
@@ -37,9 +44,9 @@ void LoadSaveGame(SaveGame *save);
 // Save to persistent storage. The file is replaced atomically (written to a
 // temp file, then renamed), so a crash or full disk mid-save leaves the
 // previous save intact. Best-effort: write errors are otherwise ignored. A
-// save whose mapPath is empty, oversized, or contains ';' or a line break
-// isn't written at all (it couldn't be loaded back); unstorable item names
-// are skipped.
+// save whose mapPath is empty, oversized, or contains ';' or a line break,
+// or whose gold or potions are out of range, isn't written at all (it
+// couldn't be loaded back); unstorable item names are skipped.
 void SaveSaveGame(const SaveGame *save);
 
 // True if itemId is already recorded in *save.

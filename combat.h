@@ -42,6 +42,7 @@ typedef struct {
     float invulnTimer;     // > 0 while immune to damage
     float knockbackTimer;  // > 0 while being pushed by knockbackDir
     Vector2 knockbackDir;  // axis-aligned unit vector, or (0,0)
+    int swordDamage;       // damage per sword hit; <= 0 means SWORD_DAMAGE
 } PlayerCombat;
 
 typedef struct {
@@ -54,9 +55,10 @@ typedef struct {
     float wanderTimer;     // seconds until the next wander decision
     int wanderMoving;      // 0 = pausing, 1 = walking in actor.facing
     unsigned int rng;      // per-enemy xorshift32 state (never 0)
+    int looted;            // set once its gold has dropped (see economy.h)
 } Enemy;
 
-// Full health, no timers running.
+// Full health, no timers running, a SWORD_DAMAGE sword.
 void InitPlayerCombat(PlayerCombat *pc);
 
 // Advance the player's combat timers by deltaTime seconds (non-finite or
@@ -113,8 +115,9 @@ int HitEnemy(Enemy *enemy, int amount, Vector2 knockbackDir);
 void UpdateEnemy(Enemy *enemy, const Actor *player, const TileMap *map,
                  const Rectangle *blockers, int blockerCount, float deltaTime);
 
-// Hit every live enemy the player's sword overlaps (only while attacking),
-// knocking each away along the player's facing. Returns the number hit.
+// Hit every live enemy the player's sword overlaps (only while attacking)
+// for pc->swordDamage, knocking each away along the player's facing.
+// Returns the number hit.
 int ResolveSwordHits(const PlayerCombat *pc, const Actor *player, Enemy *enemies, int count);
 
 // Damage the player if any live enemy that isn't being knocked back

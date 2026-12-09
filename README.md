@@ -6,8 +6,8 @@ free player movement, a scrolling camera, room transitions, NPCs with dialogue, 
 with a save file), reusing its raylib setup and its heavy test/fuzz/static-analysis
 discipline. Currently: explore the town of Lilac Hollow (roads, houses, gardens, an
 orchard), chat with its townsfolk and read its signs, step inside its three shops and
-seven homes, and find a hidden item, with progress saved automatically. The sword and slime combat still work,
-but the town has no monsters.
+seven homes, find a hidden item, fight slimes in the Old Wood for gold, and spend it in
+the shops, with progress saved automatically.
 
 ## Requirements
 
@@ -87,6 +87,8 @@ After building, run the game:
 - **Arrow Up/Down/Left/Right**: Move the player (one axis at a time, classic no-diagonal movement)
 - **Space**: Interact with an NPC or sign you're facing, and advance/close dialogue
 - **1**: Swing your sword at whatever is in front of you
+- **2**: Drink a healing potion (only when hurt)
+- **Up/Down, Space** (in a shop): Choose a ware, buy it; choose "Leave" to close the shop
 
 ## Gameplay
 
@@ -111,8 +113,9 @@ After building, run the game:
   you when you talk to them from the side
 - Walk onto an item to collect it automatically; a short "Got: ..." message confirms the
   pickup, and the item count shows in the top-left corner
-- Progress (current room, spawn point, and collected items) is saved automatically after
-  every pickup and every room transition, and resumed automatically on next launch
+- Progress (current room, spawn point, gold, potions, and collected items) is saved
+  automatically after every pickup, purchase, potion and room transition, and resumed
+  automatically on next launch
 
 ### Combat
 
@@ -126,11 +129,31 @@ After building, run the game:
   with full health, and the room's slimes reset
 - Slimes also come back whenever you re-enter a room. Health isn't saved: every launch
   starts at full health
-- No shipped map has enemies at the moment; the town is peaceful
+- The town and its buildings are peaceful. The road north of town leads to the Old Wood
+  (`maps/old_wood.map`), a forest of clearings with eight slimes
 - Combat numbers (damage, speeds, timings, chase range) are constants at the top of
   `combat.h`
 - Each map places its enemies in an optional `ENEMIES` section at the end of the file, one
   `tileX,tileY,slime` line per enemy after a count (see `tilemap.h`)
+
+### Gold and shops
+
+- Gold is the currency. Every defeated slime drops 2–5 gold as a coin on the ground;
+  walk over it to pick it up. Coins left behind are lost when you leave the room. You
+  can carry up to 9,999 gold, and keep it all when defeated
+- Your gold and potions show under the health pips
+- Talking to a shopkeeper plays their lines, then opens their shop: Up/Down to choose,
+  Space to buy, and "Leave" to close it. Each row shows its price (red if you can't
+  afford it), or OWNED / FULL
+  - **The Violet Phial**: Healing Potion (12 gold). Carry up to 5; press 2 to drink one
+    and heal 3
+  - **Brannoc's Smithy**: Steel Sword (60 gold), sold once. It deals 2 damage, so a slime
+    falls in one hit
+  - **Tilly's General Store**: Coil of Rope, Jar of Honey, Lamp Oil (5–8 gold), sold
+    once each. They join your item collection and do nothing yet
+- Shop stock and prices, potion healing and gold drops are in `economy.c`/`economy.h`. A
+  map's NPC line names the shop they run in an optional 5th field after the sprite
+  (`5,4,dialogue/shopkeeper_smithy.txt,2087,smithy`; see `tilemap.h`)
 
 ## Maps
 
@@ -160,6 +183,7 @@ purple/
 ├── game.c/h                 # Window-independent game rules (spawn placement, camera
 │                             # clamping, facing/tile helpers, warp triggering, NPC blocking,
 │                             # corner assist, art ids)
+├── economy.c/h              # Window-independent gold rules (drops, shops, buying, potions)
 ├── combat.c/h               # Window-independent combat rules (health, sword, knockback,
 │                             # invulnerability, enemy AI)
 ├── fileio.c/h               # Shared text-file helpers: line reading, strict int/field
@@ -177,7 +201,7 @@ purple/
 │   ├── corpus/              # Fuzzing corpus, kept between runs (local only, git-ignored)
 │   ├── fuzz_actor_move.c          # Actor movement/collision fuzzer
 │   ├── fuzz_actor_animation.c     # Actor walk-cycle animation fuzzer
-│   ├── fuzz_combat.c              # Combat rules fuzzer (frames of play)
+│   ├── fuzz_combat.c              # Combat and gold rules fuzzer (frames of play)
 │   ├── fuzz_tilemap_parse.c       # Tile map file parser fuzzer (all sections)
 │   ├── fuzz_dialogue_parse.c      # Dialogue script parser fuzzer
 │   ├── fuzz_savegame_load.c       # Save-game file parser fuzzer
@@ -185,7 +209,7 @@ purple/
 ├── test/
 │   └── test.c               # Unit tests (Unity framework)
 ├── resources/
-│   ├── maps/                # Tile maps: the town, its shops, and a test fixture
+│   ├── maps/                # Tile maps: the town, its buildings, the Old Wood, and a test fixture
 │   ├── dialogue/            # Dialogue scripts (custom text format)
 │   ├── kenney/              # Art: Kenney's Tiny Dungeon and Tiny Town sheets (CC0)
 │   ├── orbitron/            # Orbitron variable font files
@@ -205,20 +229,24 @@ purple/
 
 ### Unit Tests
 
-The project includes 242 unit tests covering:
+The project includes 264 unit tests covering:
 
 - Actor movement, tile collision resolution, corner assist through doorways, and
   walk-cycle animation
 - Combat: sword timing and reach, damage and invulnerability, knockback, enemy chasing and
   wandering
+- Gold and shops: gold drops and pickup, the gold cap, buying (affordability, one-off
+  wares, full potions/items), potions, and the steel sword's damage
 - Tile map parsing, including art ids, the optional `OVERLAY` grid, the `WARPS` (room
-  transition), `NPCS` (with optional sprites), `ITEMS`, and optional `ENEMIES` sections
+  transition), `NPCS` (with optional sprites and shops), `ITEMS`, and optional `ENEMIES` sections
   (valid and malformed input)
-- The shipped maps: only known art, no monsters, every NPC's dialogue loads and they can
+- The shipped maps: only known art, slimes only in the Old Wood and away from its
+  entrance, every shopkeeper runs a real shop, every NPC's dialogue loads and they can
   be reached, every door lands on open ground and has a way back, every shop and home
   can be entered from town, and a new game's spawn is open ground
 - Dialogue script parsing (valid and malformed input)
-- Save-game persistence (valid and malformed input)
+- Save-game persistence, including gold and potions and saves from before gold existed
+  (valid and malformed input)
 - Shared file helpers (line reading, strict integer/field parsing, atomic writes)
 - Resource file discovery
 - NaN/Inf handling and sanitization
@@ -236,8 +264,9 @@ Seven libFuzzer targets provide coverage-guided testing:
 1. **fuzz_actor_move**: Tests actor movement/collision resolution and corner assist
    against a tile map
 2. **fuzz_actor_animation**: Tests the walk-cycle animation state machine
-3. **fuzz_combat**: Plays fuzzer-chosen frames (movement, attacks, odd frame times)
-   against enemies and checks health, timers, knockback, and that nothing ends up in a wall
+3. **fuzz_combat**: Plays fuzzer-chosen frames (movement, attacks, potions, odd frame
+   times) against enemies and checks health, timers, knockback, gold drops and pickup,
+   and that nothing ends up in a wall
 4. **fuzz_tilemap_parse**: Tests the tile map file parser (including the `OVERLAY`,
    `WARPS`, `NPCS`, `ITEMS`, and `ENEMIES` sections) against malformed input
 5. **fuzz_dialogue_parse**: Tests the dialogue script parser against malformed input

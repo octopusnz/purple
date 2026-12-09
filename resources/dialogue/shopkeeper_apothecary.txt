@@ -1,6 +1,5 @@
 LINES
-4
+3
 Welcome, welcome! Mind the bubbling one, it bites.
-Red for courage, blue for calm,
-and green for... well, we're still finding out.
-The potions aren't ready for sale yet. Do come back later!
+The red ones are ready at last: a swig mends most wounds.
+Drink one with 2 when you're hurt, dearie.

@@ -1,5 +1,5 @@
 LINES
 3
 North: the Old Wood.
-Path closed by order of the Watch
-until the fallen oak is cleared.
+Path reopened by order of the Watch.
+Beware of slimes.

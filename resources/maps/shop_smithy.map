@@ -35,6 +35,6 @@ WARPS
 6,8,maps/town.map,39,18
 NPCS
 1
-5,4,dialogue/shopkeeper_smithy.txt,2087
+5,4,dialogue/shopkeeper_smithy.txt,2087,smithy
 ITEMS
 0

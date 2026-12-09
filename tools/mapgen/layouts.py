@@ -13,8 +13,9 @@ Interior legend:
   A anvil  I iron work  1 sword  2 axe  3 hammer  4 shield
   5-8 potions  9 vial  S stove  K cupboard  P cooking pot  R round table
 
-NPC entries are (tileX, tileY, dialogue file, sprite art id); art ids are
-1000 + Tiny Town index or 2000 + Tiny Dungeon index (see game.h).
+NPC entries are (tileX, tileY, dialogue file, sprite art id[, shop id]); art
+ids are 1000 + Tiny Town index or 2000 + Tiny Dungeon index (see game.h), and
+shop ids name a shop in economy.c. Enemy entries are (tileX, tileY, kind).
 """
 
 SIGN = 1083            # tiny-town signpost
@@ -136,6 +137,55 @@ TOWN_ITEMS = [
     (10, 16, 1, "Rusty Key"),   # hidden among the orchard trees
 ]
 
+# The north road leads out to the Old Wood.
+TOWN_WARPS = [
+    (27, 0, "maps/old_wood.map", 20, 22),
+    (28, 0, "maps/old_wood.map", 21, 22),
+]
+
+# The Old Wood: forest clearings north of town, home to slimes. Same legend
+# as the town terrain; its road runs off the bottom edge back to town.
+OLD_WOOD_TERRAIN = [
+    "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+    "TTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTTT",
+    "TTTT.......TTTTTTTTTTTTTTT........TTTTTT",
+    "TTT..m..p...TTTTTTTTTTTT....m......TTTTT",
+    "TTT.........TTTTTTTTTT.....q.....m..TTTT",
+    "TTTT..y...m..TTTTTTT.........b......TTTT",
+    "TTTTT.........TTTTT....p.........TTTTTTT",
+    "TTTTTT..b......TTT...........TTTTTTTTTTT",
+    "TTTTTTT...........................TTTTTT",
+    "TTTTTTTT....p.......##......m......TTTTT",
+    "TTTTTTTTT...........##..............TTTT",
+    "TTTTTTTTTT..m....y..##...l....g......TTT",
+    "TTTTTTTTTTT.........##..........m....TTT",
+    "TTTTTTT.....q.......##......TTT......TTT",
+    "TTTTT.....m.........##.....TTTTT....TTTT",
+    "TTTT..........b.....##.....TTTTT...TTTTT",
+    "TTTT...p............##......TTT...TTTTTT",
+    "TTTTT......TTTT.....##..m........TTTTTTT",
+    "TTTTTT....TTTTTTT...##.........TTTTTTTTT",
+    "TTTTTTTTTTTTTTTTTT..##..TTTTTTTTTTTTTTTT",
+    "TTTTTTTTTTTTTTTTTTT.##.TTTTTTTTTTTTTTTTT",
+    "TTTTTTTTTTTTTTTTTTT.##.TTTTTTTTTTTTTTTTT",
+    "TTTTTTTTTTTTTTTTTTT.##.TTTTTTTTTTTTTTTTT",
+    "TTTTTTTTTTTTTTTTTTTT##TTTTTTTTTTTTTTTTTT",
+]
+
+OLD_WOOD_WARPS = [
+    (20, 23, "maps/town.map", 27, 1),
+    (21, 23, "maps/town.map", 28, 1),
+]
+
+OLD_WOOD_NPCS = [
+    (22, 18, "dialogue/sign_old_wood.txt", SIGN),
+]
+
+OLD_WOOD_ENEMIES = [
+    (6, 4, "slime"), (9, 7, "slime"), (29, 4, "slime"), (32, 6, "slime"),
+    (12, 10, "slime"), (33, 12, "slime"), (8, 15, "slime"), (25, 15, "slime"),
+]
+
 # The way back out of each shop lands one tile below its door.
 SHOP_GENERAL = [
     "#############",
@@ -254,16 +304,18 @@ HOUSE_HOLLOW = [
 
 MAPS = {
     "town.map": dict(terrain=TOWN_TERRAIN, buildings=TOWN_BUILDINGS,
-                     npcs=TOWN_NPCS, items=TOWN_ITEMS),
+                     npcs=TOWN_NPCS, items=TOWN_ITEMS, warps=TOWN_WARPS),
+    "old_wood.map": dict(terrain=OLD_WOOD_TERRAIN, buildings=[], npcs=OLD_WOOD_NPCS,
+                         warps=OLD_WOOD_WARPS, enemies=OLD_WOOD_ENEMIES),
     "shop_general.map": dict(layout=SHOP_GENERAL, floor=2000,
                              exit=("maps/town.map", 17, 18),
-                             npcs=[(5, 3, "dialogue/shopkeeper_general.txt", MERCHANT)]),
+                             npcs=[(5, 3, "dialogue/shopkeeper_general.txt", MERCHANT, "general")]),
     "shop_smithy.map": dict(layout=SHOP_SMITHY, floor=2000,
                             exit=("maps/town.map", 39, 18),
-                            npcs=[(5, 4, "dialogue/shopkeeper_smithy.txt", VIKING)]),
+                            npcs=[(5, 4, "dialogue/shopkeeper_smithy.txt", VIKING, "smithy")]),
     "shop_apothecary.map": dict(layout=SHOP_APOTHECARY, floor=2048,
                                 exit=("maps/town.map", 17, 30),
-                                npcs=[(6, 4, "dialogue/shopkeeper_apothecary.txt", WIZARD)]),
+                                npcs=[(6, 4, "dialogue/shopkeeper_apothecary.txt", WIZARD, "apothecary")]),
     "house_bramble.map": dict(layout=HOUSE_BRAMBLE, floor=2000,
                               exit=("maps/town.map", 7, 8),
                               npcs=[(4, 3, "dialogue/granny_bramble.txt", ELDER)]),

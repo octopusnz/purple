@@ -34,7 +34,8 @@
       5. map.warpCount is within [0, TILEMAP_MAX_WARPS], and every warp's
          destMap is a null-terminated string within its buffer
       6. map.npcCount is within [0, TILEMAP_MAX_NPCS], and every NPC's
-         dialogueFile is a null-terminated string within its buffer
+         dialogueFile and shop are null-terminated strings within their
+         buffers
       7. map.itemCount is within [0, TILEMAP_MAX_ITEMS], and every item's
          name is a null-terminated string within its buffer
       8. Warp destMaps and item names are non-empty and free of ';'
@@ -140,6 +141,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     if (map.npcCount < 0 || map.npcCount > TILEMAP_MAX_NPCS) __builtin_trap();
     for (int i = 0; i < map.npcCount; ++i) {
         if (strlen(map.npcs[i].dialogueFile) >= TILEMAP_MAX_PATH_LEN) __builtin_trap();
+        if (strlen(map.npcs[i].shop) >= TILEMAP_MAX_SHOP_LEN) __builtin_trap();
     }
 
     /* ----- Invariant 7: itemCount is bounded and every name is a bounded,
