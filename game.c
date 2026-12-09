@@ -10,6 +10,7 @@
 ========================================================================= */
 
 #include "game.h"
+#include <math.h>
 #include <stddef.h>
 
 Vector2 TileSpawnPosition(int tileX, int tileY)
@@ -107,6 +108,39 @@ const Warp* WarpTriggeredOnEnter(const TileMap *map, int prevX, int prevY,
 {
     if (prevX == tileX && prevY == tileY) return NULL;
     return FindWarpAt(map, tileX, tileY);
+}
+
+// Clamp the tiles covering [lo, hi) world pixels to [0, count - 1].
+// Returns 0 if the span misses the map entirely.
+static int VisibleSpan(float lo, float hi, int count, int *first, int *last)
+{
+    float maxPx = (float)count * TILE_SIZE;
+    if (hi <= 0.0f || lo >= maxPx) return 0;
+    int a = (lo <= 0.0f) ? 0 : (int)(lo / TILE_SIZE);
+    int b = (hi >= maxPx) ? count - 1 : (int)floorf(hi / TILE_SIZE);
+    if (b > count - 1) b = count - 1;
+    *first = a;
+    *last = b;
+    return 1;
+}
+
+int VisibleTileRange(const TileMap *map, Vector2 cameraTarget, int screenWidth,
+                     int screenHeight, int *x0, int *y0, int *x1, int *y1)
+{
+    if (!map || !x0 || !y0 || !x1 || !y1) return 0;
+    if (!isfinite(cameraTarget.x) || !isfinite(cameraTarget.y)) return 0;
+    if (map->width <= 0 || map->height <= 0 || screenWidth <= 0 || screenHeight <= 0) return 0;
+
+    float halfW = (float)screenWidth / 2.0f;
+    float halfH = (float)screenHeight / 2.0f;
+    int ax, bx, ay, by;
+    if (!VisibleSpan(cameraTarget.x - halfW, cameraTarget.x + halfW, map->width, &ax, &bx)) return 0;
+    if (!VisibleSpan(cameraTarget.y - halfH, cameraTarget.y + halfH, map->height, &ay, &by)) return 0;
+    *x0 = ax;
+    *x1 = bx;
+    *y0 = ay;
+    *y1 = by;
+    return 1;
 }
 
 int BoxesOverlap(Rectangle a, Rectangle b)

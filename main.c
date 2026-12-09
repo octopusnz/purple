@@ -39,10 +39,13 @@ typedef enum {
     STATE_DIALOGUE
 } GameState;
 
-static void DrawTileMap(const TileMap *map, float tileSize)
+// Draws only the tiles the camera can see: a big room is mostly off screen.
+static void DrawTileMap(const TileMap *map, float tileSize, Vector2 cameraTarget)
 {
-    for (int y = 0; y < map->height; ++y) {
-        for (int x = 0; x < map->width; ++x) {
+    int x0, y0, x1, y1;
+    if (!VisibleTileRange(map, cameraTarget, SCREEN_WIDTH, SCREEN_HEIGHT, &x0, &y0, &x1, &y1)) return;
+    for (int y = y0; y <= y1; ++y) {
+        for (int x = x0; x <= x1; ++x) {
             Color colour;
             if (map->collision[y][x]) {
                 colour = (Color){60, 60, 80, 255};
@@ -183,6 +186,10 @@ static void DrawDialogueBox(Font font, const Dialogue *dialogue, int currentLine
 int main(void)
 {
     SetTraceLogLevel(LOG_WARNING);    // Suppress INFO messages from raylib init
+    // Resources are looked up relative to the working directory, so start
+    // from the executable's folder: the game then finds them however it's
+    // launched (from another directory, or double-clicked in Finder).
+    ChangeDirectory(GetApplicationDirectory());
     InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Purple");
     SetTargetFPS(60);
 
@@ -225,18 +232,9 @@ int main(void)
     // (texture.id == 0), so a missing/bad asset doesn't crash the game.
     Texture2D playerTexture = LoadTexture(FindResourceFile("sprites/player.png"));
 
-    // Dialogue text needs real glyph rendering; the font was dropped in
-    // phase 1 (nothing to show) and returns here now that there is.
-    static const int kDialogueCodepoints[] = {
-        ' ', '!', '\'', ',', '.', ':', ';', '?', '-',
-        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
-        'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L', 'M',
-        'N', 'O', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z',
-        'a', 'b', 'c', 'd', 'e', 'f', 'g', 'h', 'i', 'j', 'k', 'l', 'm',
-        'n', 'o', 'p', 'q', 'r', 's', 't', 'u', 'v', 'w', 'x', 'y', 'z'
-    };
-    Font dialogueFont = LoadFontEx(FindFontPath(), 32, kDialogueCodepoints,
-                                   (int)(sizeof(kDialogueCodepoints) / sizeof(kDialogueCodepoints[0])));
+    // NULL codepoints = all printable ASCII (32-126), so any character a
+    // dialogue script or item name uses renders instead of showing as '?'.
+    Font dialogueFont = LoadFontEx(FindFontPath(), 32, NULL, 0);
     SetTextureFilter(dialogueFont.texture, TEXTURE_FILTER_BILINEAR);
 
     float mapWidthPx = (float)map.width * TILE_SIZE;
@@ -485,7 +483,7 @@ int main(void)
         ClearBackground((Color){10, 10, 25, 255});
 
         BeginMode2D(camera);
-        DrawTileMap(&map, TILE_SIZE);
+        DrawTileMap(&map, TILE_SIZE, camera.target);
         DrawItems(&map, TILE_SIZE, &save);
         for (int i = 0; i < npcActorCount; ++i) {
             DrawActorSprite(&npcActors[i], playerTexture, (Color){255, 170, 80, 255});

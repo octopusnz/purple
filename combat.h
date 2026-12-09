@@ -107,7 +107,8 @@ int HitEnemy(Enemy *enemy, int amount, Vector2 knockbackDir);
 
 // Advance one live enemy by one frame: knockback if recently hit, else
 // chase a player within SLIME_CHASE_RANGE along the axis that separates
-// them more, else wander. Movement respects the tile map and the given
+// them more (sliding along the other axis toward them if that's blocked),
+// else wander. Movement respects the tile map and the given
 // solid blockers (e.g. NPCs). player may be NULL (no chasing).
 void UpdateEnemy(Enemy *enemy, const Actor *player, const TileMap *map,
                  const Rectangle *blockers, int blockerCount, float deltaTime);

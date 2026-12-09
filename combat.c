@@ -208,6 +208,10 @@ void UpdateEnemy(Enemy *enemy, const Actor *player, const TileMap *map,
     float dt = SanitizeDelta(deltaTime);
     float dx = 0.0f;
     float dy = 0.0f;
+    // While chasing: the other axis toward the player, tried if the direct
+    // route is blocked so the enemy slides around a wall instead of pushing
+    // into it.
+    Vector2 slideDir = { 0.0f, 0.0f };
 
     if (enemy->hurtTimer > 0.0f) {
         if (enemy->hurtTimer > ENEMY_KNOCKBACK_END) {
@@ -228,6 +232,11 @@ void UpdateEnemy(Enemy *enemy, const Actor *player, const TileMap *map,
                 dx = dir.x * SLIME_CHASE_SPEED;
                 dy = dir.y * SLIME_CHASE_SPEED;
                 enemy->actor.facing = DirectionOf(dir, enemy->actor.facing);
+                if (dir.x != 0.0f && oy != 0.0f) {
+                    slideDir.y = (oy > 0.0f) ? 1.0f : -1.0f;
+                } else if (dir.y != 0.0f && ox != 0.0f) {
+                    slideDir.x = (ox > 0.0f) ? 1.0f : -1.0f;
+                }
                 chasing = 1;
             }
         }
@@ -243,7 +252,14 @@ void UpdateEnemy(Enemy *enemy, const Actor *player, const TileMap *map,
         }
     }
 
+    Vector2 before = enemy->actor.position;
     MoveActorWithBlockers(&enemy->actor, dx, dy, map, TILE_SIZE, blockers, blockerCount);
+    if ((slideDir.x != 0.0f || slideDir.y != 0.0f) &&
+        enemy->actor.position.x == before.x && enemy->actor.position.y == before.y) {
+        MoveActorWithBlockers(&enemy->actor, slideDir.x * SLIME_CHASE_SPEED,
+                              slideDir.y * SLIME_CHASE_SPEED, map, TILE_SIZE,
+                              blockers, blockerCount);
+    }
     UpdateActorAnimation(&enemy->actor, dx != 0.0f || dy != 0.0f, dt);
 }
 

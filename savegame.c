@@ -59,8 +59,7 @@ void LoadSaveGame(SaveGame *save)
     }
 
     // Remaining lines: itemId;name, one per collected item. Malformed (or
-    // overlong) lines are skipped rather than aborting the whole load,
-    // matching LoadLeaderboard's tolerance for a bad entry.
+    // overlong) lines are skipped rather than aborting the whole load.
     int result;
     while ((result = ReadLine(fp, line, sizeof(line))) != READLINE_EOF &&
            loaded.itemCount < SAVEGAME_MAX_ITEMS) {

@@ -31,8 +31,7 @@ typedef struct {
 // Load the save from persistent storage. A missing file, or a malformed
 // first line, leaves *save zeroed (mapPath[0] == '\0'), meaning "no save
 // yet" -- callers fall back to default startup state. Malformed item lines
-// after a valid first line are skipped, not fatal, the same tolerance
-// LoadLeaderboard uses.
+// after a valid first line are skipped, not fatal.
 void LoadSaveGame(SaveGame *save);
 
 // Save to persistent storage. The file is replaced atomically (written to a

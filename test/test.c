@@ -4,7 +4,7 @@
     Copyright (c) 2026 Jacob Doherty
     SPDX-License-Identifier: MIT
     File: test.c
-    Description: Unit tests for actor, combat, dialogue, leaderboard, resource, savegame, and
+    Description: Unit tests for actor, combat, dialogue, resource, savegame, and
                  tilemap modules
 ========================================================================= */
 
@@ -17,7 +17,6 @@
 #include "../dialogue.h"
 #include "../fileio.h"
 #include "../game.h"
-#include "../leaderboard.h"
 #include "../resource.h"
 #include "../savegame.h"
 #include "../tilemap.h"
@@ -1069,587 +1068,6 @@ void test_UpdateActorAnimation_HugeDeltaTimeOverflowSelfHeals(void) {
     TEST_ASSERT_EQUAL_FLOAT(0.0f, actor.animTimer);
 }
 
-// ==================== Leaderboard Tests ====================
-
-void test_AddLeaderboardEntry_WithNullLeaderboard(void) {
-    AddLeaderboardEntry(NULL, "ABC", 'P', 10.0f);
-    TEST_ASSERT_TRUE(1);  // Should not crash
-}
-
-void test_AddLeaderboardEntry_WithNullInitials(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, NULL, 'P', 10.0f);
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_STRING_LEN("   ", lb.entries[0].initials, 3);
-}
-
-void test_AddLeaderboardEntry_WithEmptyInitials(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "", 'P', 10.0f);
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_STRING_LEN("   ", lb.entries[0].initials, 3);
-}
-
-void test_AddLeaderboardEntry_AIWinnerUppercase(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "AI", 'A', 15.0f);
-    TEST_ASSERT_EQUAL_CHAR('A', lb.entries[0].winner);
-}
-
-void test_AddLeaderboardEntry_UnknownWinnerDefaultsToPlayer(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "ABC", 'X', 15.0f);
-    TEST_ASSERT_EQUAL_CHAR('P', lb.entries[0].winner);
-}
-
-void test_AddLeaderboardEntry_SortedAscending(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "CCC", 'P', 30.0f);
-    AddLeaderboardEntry(&lb, "AAA", 'P', 10.0f);
-    AddLeaderboardEntry(&lb, "BBB", 'P', 20.0f);
-    
-    TEST_ASSERT_EQUAL_FLOAT(10.0f, lb.entries[0].seconds);
-    TEST_ASSERT_EQUAL_FLOAT(20.0f, lb.entries[1].seconds);
-    TEST_ASSERT_EQUAL_FLOAT(30.0f, lb.entries[2].seconds);
-}
-
-void test_LoadLeaderboard_WithNullPointer(void) {
-    LoadLeaderboard(NULL);
-    TEST_ASSERT_TRUE(1);  // Should not crash
-}
-
-void test_LoadLeaderboard_NonexistentFile(void) {
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
-        TEST_IGNORE_MESSAGE("Failed to create temp directory");
-    }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
-
-    Leaderboard lb = {0};
-    lb.count = 99;  // Set to non-zero
-    LoadLeaderboard(&lb);
-    
-    TEST_ASSERT_EQUAL_UINT32(0, lb.count);  // Should reset to 0
-    
-}
-
-void test_SaveLeaderboard_WithNullPointer(void) {
-    SaveLeaderboard(NULL);
-    TEST_ASSERT_TRUE(1);  // Should not crash
-}
-
-void test_SaveLeaderboard_FailsGracefullyWhenDirUnwritable(void) {
-    /* Every existing SaveLeaderboard test writes to a directory it can
-     * create, so the "fopen returned NULL" branch (e.g. disk full,
-     * permissions, or EnsureDirExists' mkdir being silently ignored) was
-     * never exercised. Root bypasses permission bits, so this can't be
-     * reproduced there -- skip rather than asserting something false.
-     */
-    if (geteuid() == 0) {
-        TEST_IGNORE_MESSAGE("Cannot test permission failure as root");
-    }
-
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
-        TEST_IGNORE_MESSAGE("Failed to create temp directory");
-    }
-    // Read+execute only: EnsureDirExists' mkdir(".purple") and any fopen
-    // beneath it both fail with the directory missing.
-    TEST_ASSERT_EQUAL_INT(0, chmod(tempHome, 0500));
-
-    const char *oldHome = getenv("HOME");
-    char oldHomeBuf[512] = {0};
-    int hadHome = (oldHome != NULL);
-    if (hadHome) snprintf(oldHomeBuf, sizeof(oldHomeBuf), "%s", oldHome);
-    setenv("HOME", tempHome, 1);
-
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "ABC", 'P', 1.0f);
-    SaveLeaderboard(&lb);  // Must not crash even though the write fails
-
-    // Confirm the write genuinely failed rather than just "didn't crash": if
-    // chmod somehow didn't block it (a permissive mount, an ACL, etc. not
-    // caught by the geteuid()==0 guard above), this catches that instead of
-    // passing regardless of whether the intended branch actually ran.
-    char lbPath[576];
-    snprintf(lbPath, sizeof(lbPath), "%s/.purple/leaderboard.txt", tempHome);
-    int fileWasWritten = file_exists(lbPath);
-
-    if (hadHome) setenv("HOME", oldHomeBuf, 1);
-    else unsetenv("HOME");
-    chmod(tempHome, 0700);  // Restore so the directory can be cleaned up
-
-    TEST_ASSERT_FALSE(fileWasWritten);
-}
-
-void test_SaveLeaderboard_EmptyLeaderboard(void) {
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
-        TEST_IGNORE_MESSAGE("Failed to create temp directory");
-    }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
-
-    Leaderboard lb = {0};
-    SaveLeaderboard(&lb);
-    
-    Leaderboard loaded = {0};
-    LoadLeaderboard(&loaded);
-    TEST_ASSERT_EQUAL_UINT32(0, loaded.count);
-    
-}
-
-void test_AddLeaderboardEntry_UppercasesAndStores(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "abc", 'p', 12.5f);
-
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_CHAR('P', lb.entries[0].winner);
-    TEST_ASSERT_EQUAL_STRING_LEN("ABC", lb.entries[0].initials, 3);
-    TEST_ASSERT_EQUAL_FLOAT(12.5f, lb.entries[0].seconds);
-}
-
-void test_AddLeaderboardEntry_ReplacesWorstWhenFull(void) {
-    Leaderboard lb = {0};
-    for (int i = 0; i < (int)LEADERBOARD_MAX_ENTRIES; ++i) {
-        float seconds = (float)((i + 1) * 10);  // 10,20,...,100
-        AddLeaderboardEntry(&lb, "AAA", 'P', seconds);
-    }
-
-    // Add a faster time; should evict the worst (100)
-    AddLeaderboardEntry(&lb, "BBB", 'A', 5.0f);
-
-    TEST_ASSERT_EQUAL_UINT32(LEADERBOARD_MAX_ENTRIES, lb.count);
-    // Fastest should be 5.0, slowest should now be 90.0
-    TEST_ASSERT_EQUAL_FLOAT(5.0f, lb.entries[0].seconds);
-    TEST_ASSERT_EQUAL_FLOAT(90.0f, lb.entries[lb.count - 1].seconds);
-}
-
-void test_AddLeaderboardEntry_IgnoresSlowerThanWorst(void) {
-    Leaderboard lb = {0};
-    for (int i = 0; i < (int)LEADERBOARD_MAX_ENTRIES; ++i) {
-        AddLeaderboardEntry(&lb, "AAA", 'P', (float)(i + 1));
-    }
-
-    AddLeaderboardEntry(&lb, "ZZZ", 'P', 50.0f);
-
-    TEST_ASSERT_EQUAL_UINT32(LEADERBOARD_MAX_ENTRIES, lb.count);
-    // Ensure 50.0 did not enter list (max existing is 10.0)
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 10.0f, lb.entries[lb.count - 1].seconds);
-}
-
-void test_SaveAndLoadLeaderboard_PersistsSorted(void) {
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
-        TEST_IGNORE_MESSAGE("Failed to create temp directory");
-    }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
-
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "CCC", 'P', 30.0f);
-    AddLeaderboardEntry(&lb, "DDD", 'A', 10.0f);
-    AddLeaderboardEntry(&lb, "EEE", 'P', 20.0f);
-    SaveLeaderboard(&lb);
-
-    Leaderboard loaded = {0};
-    LoadLeaderboard(&loaded);
-
-    TEST_ASSERT_EQUAL_UINT32(3, loaded.count);
-    TEST_ASSERT_EQUAL_FLOAT(10.0f, loaded.entries[0].seconds);
-    TEST_ASSERT_EQUAL_CHAR('A', loaded.entries[0].winner);
-    TEST_ASSERT_EQUAL_STRING_LEN("DDD", loaded.entries[0].initials, 3);
-    TEST_ASSERT_EQUAL_FLOAT(30.0f, loaded.entries[loaded.count - 1].seconds);
-    
-}
-
-void test_AddLeaderboardEntry_ZeroTime(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "ABC", 'P', 0.0f);
-    
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, lb.entries[0].seconds);
-}
-
-void test_AddLeaderboardEntry_NegativeTime(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "ABC", 'P', -5.0f);
-    
-    /* Negative times are invalid game results and must be rejected */
-    TEST_ASSERT_EQUAL_UINT32(0, lb.count);
-}
-
-void test_AddLeaderboardEntry_VeryLargeTime(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "ABC", 'P', 9999.99f);
-    
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_FLOAT(9999.99f, lb.entries[0].seconds);
-}
-
-void test_AddLeaderboardEntry_DuplicateTimes(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "AAA", 'P', 10.0f);
-    AddLeaderboardEntry(&lb, "BBB", 'P', 10.0f);
-    AddLeaderboardEntry(&lb, "CCC", 'A', 10.0f);
-
-    TEST_ASSERT_EQUAL_UINT32(3, lb.count);
-    // All should have same time
-    float times[3] = { lb.entries[0].seconds, lb.entries[1].seconds, lb.entries[2].seconds };
-    TEST_ASSERT_EACH_EQUAL_FLOAT(10.0f, times, 3);
-}
-
-void test_AddLeaderboardEntry_LongInitials(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "ABCDEFGH", 'P', 10.0f);
-    
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    // Should only take first 3 chars
-    TEST_ASSERT_EQUAL_STRING_LEN("ABC", lb.entries[0].initials, 3);
-}
-
-void test_AddLeaderboardEntry_SingleChar(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "A", 'P', 10.0f);
-    
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_CHAR('A', lb.entries[0].initials[0]);
-    TEST_ASSERT_EQUAL_CHAR(' ', lb.entries[0].initials[1]);
-    TEST_ASSERT_EQUAL_CHAR(' ', lb.entries[0].initials[2]);
-}
-
-void test_AddLeaderboardEntry_MixedCase(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "aBc", 'p', 10.0f);
-    
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_STRING_LEN("ABC", lb.entries[0].initials, 3);
-    TEST_ASSERT_EQUAL_CHAR('P', lb.entries[0].winner);
-}
-
-void test_AddLeaderboardEntry_SpecialCharacters(void) {
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "@#$", 'P', 10.0f);
-    
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    // Should accept any characters
-    TEST_ASSERT_EQUAL_CHAR('@', lb.entries[0].initials[0]);
-}
-
-void test_LoadLeaderboard_IgnoresEntriesBeyondMax(void) {
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
-        TEST_IGNORE_MESSAGE("Failed to create temp directory");
-    }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
-
-    char purpleDir[128];
-    snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
-    mkdir(purpleDir, 0700);
-
-    char lbPath[160];
-    snprintf(lbPath, sizeof(lbPath), "%s/leaderboard.txt", purpleDir);
-    FILE *fp = fopen(lbPath, "w");
-    TEST_ASSERT_NOT_NULL(fp);
-    for (int i = 1; i <= (int)LEADERBOARD_MAX_ENTRIES + 5; ++i) {
-        fprintf(fp, "%d.000;P;TST\n", i * 10);
-    }
-    fclose(fp);
-
-    Leaderboard lb = {0};
-    LoadLeaderboard(&lb);
-
-    // Must never exceed the max even though the file has more lines
-    TEST_ASSERT_EQUAL_UINT32(LEADERBOARD_MAX_ENTRIES, lb.count);
-
-}
-
-void test_LoadLeaderboard_RejectsNaNSeconds(void) {
-    // sscanf's %f parses the literal string "nan" as a valid NaN float on
-    // POSIX. A NaN in the comparator makes qsort non-transitive (undefined
-    // behaviour), so LoadLeaderboard must reject the line outright rather
-    // than store it.
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
-        TEST_IGNORE_MESSAGE("Failed to create temp directory");
-    }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
-
-    char purpleDir[128];
-    snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
-    mkdir(purpleDir, 0700);
-
-    char lbPath[160];
-    snprintf(lbPath, sizeof(lbPath), "%s/leaderboard.txt", purpleDir);
-    FILE *fp = fopen(lbPath, "w");
-    TEST_ASSERT_NOT_NULL(fp);
-    fprintf(fp, "nan;P;BAD\n");
-    fprintf(fp, "5.000;P;OKY\n");
-    fclose(fp);
-
-    Leaderboard lb = {0};
-    LoadLeaderboard(&lb);
-
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_FLOAT_IS_NOT_NAN(lb.entries[0].seconds);
-    TEST_ASSERT_EQUAL_FLOAT(5.000f, lb.entries[0].seconds);
-
-}
-
-void test_LoadLeaderboard_RejectsNegativeSeconds(void) {
-    // sscanf's %f also parses a leading '-' as valid; a negative game time
-    // is not a valid result and must be filtered at load time.
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
-        TEST_IGNORE_MESSAGE("Failed to create temp directory");
-    }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
-
-    char purpleDir[128];
-    snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
-    mkdir(purpleDir, 0700);
-
-    char lbPath[160];
-    snprintf(lbPath, sizeof(lbPath), "%s/leaderboard.txt", purpleDir);
-    FILE *fp = fopen(lbPath, "w");
-    TEST_ASSERT_NOT_NULL(fp);
-    fprintf(fp, "-5.000;P;BAD\n");
-    fprintf(fp, "5.000;P;OKY\n");
-    fclose(fp);
-
-    Leaderboard lb = {0};
-    LoadLeaderboard(&lb);
-
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_FLOAT(5.000f, lb.entries[0].seconds);
-
-}
-
-void test_LoadLeaderboard_RejectsUnknownWinner(void) {
-    // The winner field must be exactly "P" or "A". Like the other strict
-    // loaders (tilemap, dialogue, savegame), anything else means the line
-    // wasn't written by SaveLeaderboard, so it's skipped rather than guessed.
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
-        TEST_IGNORE_MESSAGE("Failed to create temp directory");
-    }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
-
-    char purpleDir[128];
-    snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
-    mkdir(purpleDir, 0700);
-
-    char lbPath[160];
-    snprintf(lbPath, sizeof(lbPath), "%s/leaderboard.txt", purpleDir);
-    FILE *fp = fopen(lbPath, "w");
-    TEST_ASSERT_NOT_NULL(fp);
-    fprintf(fp, "5.000;X;ABC\n");
-    fprintf(fp, "6.000;;ABC\n");
-    fprintf(fp, "7.000;PA;ABC\n");
-    fprintf(fp, "8.000;A;OKY\n");
-    fclose(fp);
-
-    Leaderboard lb = {0};
-    LoadLeaderboard(&lb);
-
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_FLOAT(8.000f, lb.entries[0].seconds);
-    TEST_ASSERT_EQUAL_CHAR('A', lb.entries[0].winner);
-
-}
-
-void test_LoadLeaderboard_SkipsMalformedLine(void) {
-    // A line missing the initials field has only 2 of the 3 ';'-separated
-    // fields. LoadLeaderboard requires exactly 3 and must skip the line
-    // rather than store a partial entry.
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
-        TEST_IGNORE_MESSAGE("Failed to create temp directory");
-    }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
-
-    char purpleDir[128];
-    snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
-    mkdir(purpleDir, 0700);
-
-    char lbPath[160];
-    snprintf(lbPath, sizeof(lbPath), "%s/leaderboard.txt", purpleDir);
-    FILE *fp = fopen(lbPath, "w");
-    TEST_ASSERT_NOT_NULL(fp);
-    fprintf(fp, "5.000;P\n");
-    fprintf(fp, "6.000;P;OKY\n");
-    fclose(fp);
-
-    Leaderboard lb = {0};
-    LoadLeaderboard(&lb);
-
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_FLOAT(6.000f, lb.entries[0].seconds);
-
-}
-
-void test_LoadLeaderboard_SkipsOversizedLine(void) {
-    // A line longer than LoadLeaderboard's 256-byte line buffer is reported
-    // by ReadLine and discarded whole, so its remainder can't be misread as
-    // a separate line, and the valid entry that follows still loads.
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
-        TEST_IGNORE_MESSAGE("Failed to create temp directory");
-    }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
-
-    char purpleDir[128];
-    snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
-    mkdir(purpleDir, 0700);
-
-    char lbPath[160];
-    snprintf(lbPath, sizeof(lbPath), "%s/leaderboard.txt", purpleDir);
-    FILE *fp = fopen(lbPath, "w");
-    TEST_ASSERT_NOT_NULL(fp);
-    for (int i = 0; i < 300; ++i) fputc('A', fp);
-    fputc('\n', fp);
-    fprintf(fp, "5.000;P;OKY\n");
-    fclose(fp);
-
-    Leaderboard lb = {0};
-    LoadLeaderboard(&lb);
-
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_FLOAT(5.000f, lb.entries[0].seconds);
-
-}
-
-void test_LoadLeaderboard_ShortInitialsPadded(void) {
-    // Loaded entries go through AddLeaderboardEntry, so short initials in a
-    // hand-edited file are space-padded to 3 characters exactly like newly
-    // added ones (the old sscanf loader padded with '\0' instead).
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
-        TEST_IGNORE_MESSAGE("Failed to create temp directory");
-    }
-    // Snapshot HOME into a local buffer rather than holding the getenv()
-    // pointer across the setenv() below: POSIX doesn't guarantee that
-    // pointer stays valid once the variable is overwritten (CERT ENV34-C).
-    const char *oldHome = getenv("HOME");
-    char oldHomeBuf[512] = {0};
-    int hadHome = (oldHome != NULL);
-    if (hadHome) snprintf(oldHomeBuf, sizeof(oldHomeBuf), "%s", oldHome);
-    setenv("HOME", tempHome, 1);
-
-    char purpleDir[128];
-    snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
-    mkdir(purpleDir, 0700);
-
-    char lbPath[160];
-    snprintf(lbPath, sizeof(lbPath), "%s/leaderboard.txt", purpleDir);
-    FILE *fp = fopen(lbPath, "w");
-    TEST_ASSERT_NOT_NULL(fp);
-    fprintf(fp, "5.000;P;X\n");
-    fclose(fp);
-
-    Leaderboard lb = {0};
-    LoadLeaderboard(&lb);
-
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_CHAR('X', lb.entries[0].initials[0]);
-    TEST_ASSERT_EQUAL_STRING("X  ", lb.entries[0].initials);
-
-    if (hadHome) setenv("HOME", oldHomeBuf, 1);
-    else unsetenv("HOME");
-}
-
-void test_SaveAndLoadLeaderboard_FallsBackToCwdWhenHomeUnset(void) {
-    // GetLeaderboardDir() falls back to "." when HOME is unset or empty, and
-    // GetLeaderboardPath() then targets "leaderboard.txt" directly instead of
-    // "<dir>/.purple/leaderboard.txt". Every other leaderboard test sets HOME,
-    // so this fallback (and the EnsureDirExists "directory already exists"
-    // branch, since cwd always exists) was never taken.
-    char origCwd[512];
-    TEST_ASSERT_NOT_NULL(getcwd(origCwd, sizeof(origCwd)));
-
-    char tempDir[64];
-    snprintf(tempDir, sizeof(tempDir), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempDir)) {
-        TEST_IGNORE_MESSAGE("Failed to create temp directory");
-    }
-    TEST_ASSERT_EQUAL_INT(0, chdir(tempDir));
-
-    const char *oldHome = getenv("HOME");
-    char oldHomeBuf[512] = {0};
-    int hadHome = (oldHome != NULL);
-    if (hadHome) snprintf(oldHomeBuf, sizeof(oldHomeBuf), "%s", oldHome);
-    unsetenv("HOME");
-
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "CWD", 'P', 7.5f);
-    SaveLeaderboard(&lb);
-
-    char lbAbsPath[576];
-    snprintf(lbAbsPath, sizeof(lbAbsPath), "%s/leaderboard.txt", tempDir);
-    int fileWasCreated = file_exists(lbAbsPath);
-
-    Leaderboard loaded = {0};
-    LoadLeaderboard(&loaded);
-
-    // Restore HOME/cwd before any assertion below can longjmp out -- otherwise
-    // a genuine regression here (the exact thing this test exists to catch)
-    // would also skip cleanup and corrupt every later test's HOME/cwd.
-    if (hadHome) setenv("HOME", oldHomeBuf, 1);
-    else unsetenv("HOME");
-    TEST_ASSERT_EQUAL_INT(0, chdir(origCwd));
-
-    TEST_ASSERT_TRUE(fileWasCreated);
-    TEST_ASSERT_EQUAL_UINT32(1, loaded.count);
-    TEST_ASSERT_EQUAL_STRING_LEN("CWD", loaded.entries[0].initials, 3);
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 7.5f, loaded.entries[0].seconds);
-}
-
-void test_SaveAndLoadLeaderboard_PreservesPlayerWinner(void) {
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
-        TEST_IGNORE_MESSAGE("Failed to create temp directory");
-    }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
-
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "XYZ", 'P', 42.5f);
-    SaveLeaderboard(&lb);
-
-    Leaderboard loaded = {0};
-    LoadLeaderboard(&loaded);
-
-    TEST_ASSERT_EQUAL_UINT32(1, loaded.count);
-    TEST_ASSERT_EQUAL_CHAR('P', loaded.entries[0].winner);
-    TEST_ASSERT_EQUAL_STRING_LEN("XYZ", loaded.entries[0].initials, 3);
-    TEST_ASSERT_FLOAT_WITHIN(0.001f, 42.5f, loaded.entries[0].seconds);
-
-}
-
-void test_AddLeaderboardEntry_MaintainsSortAfterMultipleAdds(void) {
-    Leaderboard lb = {0};
-    // Add in random order
-    float times[] = {50.0f, 10.0f, 80.0f, 20.0f, 60.0f, 30.0f, 90.0f, 40.0f, 70.0f, 15.0f};
-    for (int i = 0; i < 10; ++i) {
-        AddLeaderboardEntry(&lb, "TST", 'P', times[i]);
-    }
-    
-    // Verify sorted
-    for (size_t i = 1; i < lb.count; ++i) {
-        TEST_ASSERT_LESS_OR_EQUAL(lb.entries[i].seconds, lb.entries[i-1].seconds);
-    }
-    TEST_ASSERT_EQUAL_FLOAT(10.0f, lb.entries[0].seconds);
-}
-
 // ==================== Coverage additions ====================
 
 // ---- BoxCollidesTileMap: tile-boundary edges and guard paths ----
@@ -2040,161 +1458,6 @@ void test_UpdateActorAnimation_PreExistingNonFiniteTimerSelfHeals(void) {
     TEST_ASSERT_EQUAL_INT(1, actor.animFrame);
 }
 
-// ---- Leaderboard (strict parsing) ----
-
-// Point HOME at a fresh temp dir (restored by tearDown) and, if content is
-// non-NULL, write it as that HOME's leaderboard file. Returns 0 on setup
-// failure.
-static int SetUpLeaderboardHome(char *tempHome, size_t size, const char *content) {
-    snprintf(tempHome, size, "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) return 0;
-    setenv("HOME", tempHome, 1);
-    if (!content) return 1;
-    char path[160];
-    snprintf(path, sizeof(path), "%s/.purple", tempHome);
-    mkdir(path, 0700);
-    snprintf(path, sizeof(path), "%s/.purple/leaderboard.txt", tempHome);
-    FILE *fp = fopen(path, "w");
-    if (!fp) return 0;
-    fputs(content, fp);
-    fclose(fp);
-    return 1;
-}
-
-void test_LoadLeaderboard_RejectsMalformedSeconds(void) {
-    // strtof/sscanf("%f") accept all of these bar the last; a strict loader
-    // must not (trailing garbage, exponent, sign, hex, inf, empty,
-    // out-of-range).
-    char home[64];
-    TEST_ASSERT_TRUE(SetUpLeaderboardHome(home, sizeof(home),
-        "5.000x;P;AAA\n"
-        "1e2;P;BBB\n"
-        "+5.000;P;CCC\n"
-        "0x10;P;DDD\n"
-        "inf;P;EEE\n"
-        ";P;FFF\n"
-        "999999999999999999999999999999999999999999.0;P;GGG\n"
-        "7.250;P;OKY\n"));
-    Leaderboard lb = {0};
-    LoadLeaderboard(&lb);
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_FLOAT(7.25f, lb.entries[0].seconds);
-    TEST_ASSERT_EQUAL_STRING("OKY", lb.entries[0].initials);
-}
-
-void test_LoadLeaderboard_RejectsBadFieldCountsAndInitials(void) {
-    char home[64];
-    TEST_ASSERT_TRUE(SetUpLeaderboardHome(home, sizeof(home),
-        "5.000;P;ABCD\n"     // initials longer than 3
-        "5.000;P;\n"         // empty initials
-        "5.000;P;ABC;\n"     // extra field
-        "5.000;P;A\rB\n"     // mid-line '\r'
-        "6.000;P;OKY\n"));
-    Leaderboard lb = {0};
-    LoadLeaderboard(&lb);
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_FLOAT(6.000f, lb.entries[0].seconds);
-}
-
-void test_LoadLeaderboard_KeepsFastestWhenFileExceedsMax(void) {
-    // The old loader kept the first LEADERBOARD_MAX_ENTRIES valid lines in
-    // file order; now every valid line competes, so the fastest win.
-    char home[64];
-    char content[512] = {0};
-    for (int i = LEADERBOARD_MAX_ENTRIES + 2; i >= 1; --i) {
-        char line[32];
-        snprintf(line, sizeof(line), "%d.000;P;T%02d\n", i, i);
-        strncat(content, line, sizeof(content) - strlen(content) - 1);
-    }
-    TEST_ASSERT_TRUE(SetUpLeaderboardHome(home, sizeof(home), content));
-    Leaderboard lb = {0};
-    LoadLeaderboard(&lb);
-    TEST_ASSERT_EQUAL_UINT32(LEADERBOARD_MAX_ENTRIES, lb.count);
-    TEST_ASSERT_EQUAL_FLOAT(1.0f, lb.entries[0].seconds);
-    TEST_ASSERT_EQUAL_FLOAT((float)LEADERBOARD_MAX_ENTRIES,
-                            lb.entries[LEADERBOARD_MAX_ENTRIES - 1].seconds);
-}
-
-void test_LoadLeaderboard_NormalizesInitialsLikeAdd(void) {
-    char home[64];
-    TEST_ASSERT_TRUE(SetUpLeaderboardHome(home, sizeof(home),
-        "5.000;P;abc\n"));
-    Leaderboard lb = {0};
-    LoadLeaderboard(&lb);
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_EQUAL_STRING("ABC", lb.entries[0].initials);
-}
-
-void test_AddLeaderboardEntry_RejectsUnstorableInitials(void) {
-    // ';' or a line break in initials would corrupt the saved file, so
-    // AddLeaderboardEntry refuses them (the same rule SaveLeaderboard and
-    // LoadLeaderboard apply).
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "A;B", 'P', 1.0f);
-    AddLeaderboardEntry(&lb, "A\nB", 'P', 2.0f);
-    AddLeaderboardEntry(&lb, "\rAB", 'P', 3.0f);
-    TEST_ASSERT_EQUAL_UINT32(0, lb.count);
-}
-
-void test_SaveLeaderboard_SkipsUnstorableEntries(void) {
-    // A caller can fill entries[] directly, bypassing AddLeaderboardEntry.
-    // SaveLeaderboard must skip anything that couldn't be loaded back
-    // rather than write a corrupt line.
-    char home[64];
-    TEST_ASSERT_TRUE(SetUpLeaderboardHome(home, sizeof(home), NULL));
-    Leaderboard lb = {0};
-    lb.count = 5;
-    lb.entries[0] = (LeaderboardEntry){ .initials = "A;B", .winner = 'P', .seconds = 1.0f };
-    lb.entries[1] = (LeaderboardEntry){ .initials = "WIN", .winner = 'X', .seconds = 2.0f };
-    lb.entries[2] = (LeaderboardEntry){ .initials = "NEG", .winner = 'P', .seconds = -3.0f };
-    lb.entries[3] = (LeaderboardEntry){ .initials = "NUL", .winner = 'P', .seconds = 4.0f };
-    memcpy(lb.entries[3].initials, "NULX", 4);  // not NUL-terminated
-    lb.entries[4] = (LeaderboardEntry){ .initials = "OKY", .winner = 'A', .seconds = 5.0f };
-    SaveLeaderboard(&lb);
-
-    Leaderboard loaded = {0};
-    LoadLeaderboard(&loaded);
-    TEST_ASSERT_EQUAL_UINT32(1, loaded.count);
-    TEST_ASSERT_EQUAL_STRING("OKY", loaded.entries[0].initials);
-    TEST_ASSERT_EQUAL_CHAR('A', loaded.entries[0].winner);
-}
-
-void test_SaveAndLoadLeaderboard_NegativeZeroTimeRoundTrips(void) {
-    // Found by fuzz_leaderboard_save: -0.0f passes "seconds >= 0" but was
-    // saved as "-0.000", which the strict loader rejects, so the entry was
-    // silently lost. AddLeaderboardEntry now stores it as +0.0.
-    char home[64];
-    TEST_ASSERT_TRUE(SetUpLeaderboardHome(home, sizeof(home), NULL));
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "ZER", 'P', -0.0f);
-    TEST_ASSERT_EQUAL_UINT32(1, lb.count);
-    TEST_ASSERT_FALSE(signbit(lb.entries[0].seconds));
-    SaveLeaderboard(&lb);
-
-    Leaderboard loaded = {0};
-    LoadLeaderboard(&loaded);
-    TEST_ASSERT_EQUAL_UINT32(1, loaded.count);
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, loaded.entries[0].seconds);
-}
-
-void test_SaveAndLoadLeaderboard_RoundTripsPaddedInitials(void) {
-    // Initials padded with spaces (and all-space initials from a NULL
-    // source) must survive a save/load unchanged.
-    char home[64];
-    TEST_ASSERT_TRUE(SetUpLeaderboardHome(home, sizeof(home), NULL));
-    Leaderboard lb = {0};
-    AddLeaderboardEntry(&lb, "ab", 'P', 1.5f);
-    AddLeaderboardEntry(&lb, NULL, 'A', 2.5f);
-    SaveLeaderboard(&lb);
-
-    Leaderboard loaded = {0};
-    LoadLeaderboard(&loaded);
-    TEST_ASSERT_EQUAL_UINT32(2, loaded.count);
-    TEST_ASSERT_EQUAL_STRING("AB ", loaded.entries[0].initials);
-    TEST_ASSERT_EQUAL_STRING("   ", loaded.entries[1].initials);
-    TEST_ASSERT_EQUAL_CHAR('A', loaded.entries[1].winner);
-}
-
 // ---- SaveGame ----
 
 // Point HOME at a fresh temp dir (restored by tearDown) and, if content is
@@ -2500,34 +1763,6 @@ void test_SpawnPositionPlayerCanMoveFromAnyResolvedSpawn(void) {
 }
 
 // ==================== FileIO Tests ====================
-
-void test_ParseNonNegativeFloat_AcceptsDecimals(void) {
-    float v = -1.0f;
-    TEST_ASSERT_TRUE(ParseNonNegativeFloat("12", &v));
-    TEST_ASSERT_EQUAL_FLOAT(12.0f, v);
-    TEST_ASSERT_TRUE(ParseNonNegativeFloat(" \t0.250\t ", &v));
-    TEST_ASSERT_EQUAL_FLOAT(0.25f, v);
-    TEST_ASSERT_TRUE(ParseNonNegativeFloat("3.", &v));
-    TEST_ASSERT_EQUAL_FLOAT(3.0f, v);
-    TEST_ASSERT_TRUE(ParseNonNegativeFloat("0", &v));
-    TEST_ASSERT_EQUAL_FLOAT(0.0f, v);
-}
-
-void test_ParseNonNegativeFloat_RejectsEverythingElse(void) {
-    const char *bad[] = {
-        "", "   ", ".5", "-1", "+1", "1e3", "1E3", "0x1p3", "nan", "inf",
-        "1.2.3", "1 2", "5x", "\n5", "5\n",
-        "999999999999999999999999999999999999999999.0",
-    };
-    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
-        float v = 42.0f;
-        TEST_ASSERT_FALSE_MESSAGE(ParseNonNegativeFloat(bad[i], &v), bad[i]);
-        TEST_ASSERT_EQUAL_FLOAT(42.0f, v);  // untouched on failure
-    }
-    float v = 0.0f;
-    TEST_ASSERT_FALSE(ParseNonNegativeFloat(NULL, &v));
-    TEST_ASSERT_FALSE(ParseNonNegativeFloat("1", NULL));
-}
 
 void test_ParseWholeInt_AcceptsPlainAndPaddedValues(void) {
     int v = 0;
@@ -3410,14 +2645,132 @@ void test_ResolveContactDamage_IgnoresKnockedBackDefeatedAndDistant(void) {
     TEST_ASSERT_FALSE(ResolveContactDamage(NULL, &player, enemies, 3));
 }
 
+// ==================== Review fixes ====================
+
+void test_ReadLine_CrlfLineExactlyFillingBufferFits(void) {
+    // "abcde" fills a 6-byte buffer; its "\r\n" (or a final "\r") must count
+    // as the line break, not as an overlong line.
+    FILE *fp = OpenTempText("abcde\r\nnext\r\nvwxyz\r");
+    TEST_ASSERT_NOT_NULL(fp);
+    char buf[6];
+    TEST_ASSERT_EQUAL_INT(READLINE_OK, ReadLine(fp, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("abcde", buf);
+    TEST_ASSERT_EQUAL_INT(READLINE_OK, ReadLine(fp, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("next", buf);
+    TEST_ASSERT_EQUAL_INT(READLINE_OK, ReadLine(fp, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("vwxyz", buf);
+    TEST_ASSERT_EQUAL_INT(READLINE_EOF, ReadLine(fp, buf, sizeof(buf)));
+    fclose(fp);
+}
+
+void test_ReadLine_CarriageReturnThenTextIsStillTooLong(void) {
+    // A '\r' right after a full buffer that isn't a line break is just more
+    // of an overlong line.
+    FILE *fp = OpenTempText("abcde\rXY\nnext\n");
+    TEST_ASSERT_NOT_NULL(fp);
+    char buf[6];
+    TEST_ASSERT_EQUAL_INT(READLINE_TOO_LONG, ReadLine(fp, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_INT(READLINE_OK, ReadLine(fp, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL_STRING("next", buf);
+    fclose(fp);
+}
+
+void test_VisibleTileRange_ClampsToMapAndView(void) {
+    TileMap map;
+    memset(&map, 0, sizeof(map));
+    map.width = 60;
+    map.height = 40;
+    int x0, y0, x1, y1;
+    // A 320x160 view centered at (480, 320): pixels 320..640 x 240..400.
+    TEST_ASSERT_TRUE(VisibleTileRange(&map, (Vector2){480.0f, 320.0f}, 320, 160,
+                                      &x0, &y0, &x1, &y1));
+    TEST_ASSERT_EQUAL_INT(10, x0);
+    TEST_ASSERT_EQUAL_INT(20, x1);  // the tile starting at the far edge: one
+    TEST_ASSERT_EQUAL_INT(7, y0);   // spare tile is harmless overdraw
+    TEST_ASSERT_EQUAL_INT(12, y1);
+
+    // A view larger than the map covers exactly the whole map.
+    TEST_ASSERT_TRUE(VisibleTileRange(&map, (Vector2){960.0f, 640.0f}, 4000, 4000,
+                                      &x0, &y0, &x1, &y1));
+    TEST_ASSERT_EQUAL_INT(0, x0);
+    TEST_ASSERT_EQUAL_INT(59, x1);
+    TEST_ASSERT_EQUAL_INT(0, y0);
+    TEST_ASSERT_EQUAL_INT(39, y1);
+}
+
+void test_VisibleTileRange_RejectsOffMapAndBadInput(void) {
+    TileMap map;
+    memset(&map, 0, sizeof(map));
+    map.width = 4;
+    map.height = 4;
+    int x0 = -7, y0, x1, y1;
+    TEST_ASSERT_FALSE(VisibleTileRange(&map, (Vector2){-1000.0f, 0.0f}, 100, 100, &x0, &y0, &x1, &y1));
+    TEST_ASSERT_FALSE(VisibleTileRange(&map, (Vector2){NAN, 0.0f}, 100, 100, &x0, &y0, &x1, &y1));
+    TEST_ASSERT_FALSE(VisibleTileRange(&map, (Vector2){0.0f, 0.0f}, 0, 100, &x0, &y0, &x1, &y1));
+    TEST_ASSERT_FALSE(VisibleTileRange(NULL, (Vector2){0.0f, 0.0f}, 100, 100, &x0, &y0, &x1, &y1));
+    TEST_ASSERT_FALSE(VisibleTileRange(&map, (Vector2){0.0f, 0.0f}, 100, 100, NULL, &y0, &x1, &y1));
+    TEST_ASSERT_EQUAL_INT(-7, x0);  // untouched on failure
+    map.width = 0;
+    TEST_ASSERT_FALSE(VisibleTileRange(&map, (Vector2){0.0f, 0.0f}, 100, 100, &x0, &y0, &x1, &y1));
+}
+
+void test_UpdateEnemy_SlidesAroundWallWhileChasing(void) {
+    // Player is mostly to the right but a little below; a wall blocks the
+    // way right, so the slime moves down toward the player instead of
+    // pressing into the wall.
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    for (int y = 0; y < 12; ++y) map.collision[y][3] = 1;
+    Enemy e = SlimeAtTile(2, 4);
+    e.actor.position.x = 3.0f * TILE_SIZE - e.actor.width;  // flush against the wall
+    Actor player = ActorAtTile(5, 5, DIR_DOWN);
+    float startX = e.actor.position.x;
+    float startY = e.actor.position.y;
+    UpdateEnemy(&e, &player, &map, NULL, 0, 1.0f / 60.0f);
+    TEST_ASSERT_EQUAL_FLOAT(startX, e.actor.position.x);
+    TEST_ASSERT_EQUAL_FLOAT(startY + SLIME_CHASE_SPEED, e.actor.position.y);
+    TEST_ASSERT_EQUAL_INT(DIR_RIGHT, e.actor.facing);  // still facing its target
+}
+
+void test_UpdateEnemy_NoSlideWhenPlayerIsDirectlyBehindWall(void) {
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    for (int y = 0; y < 12; ++y) map.collision[y][3] = 1;
+    Enemy e = SlimeAtTile(2, 4);
+    e.actor.position.x = 3.0f * TILE_SIZE - e.actor.width;
+    Actor player = ActorAtTile(5, 4, DIR_DOWN);  // same row: nowhere to slide
+    player.position.y = e.actor.position.y;
+    float startY = e.actor.position.y;
+    UpdateEnemy(&e, &player, &map, NULL, 0, 1.0f / 60.0f);
+    TEST_ASSERT_EQUAL_FLOAT(startY, e.actor.position.y);
+}
+
+void test_CommitAtomicWrite_SyncsAndReplaces(void) {
+    char dir[64];
+    snprintf(dir, sizeof(dir), "/tmp/purpletestXXXXXX");
+    TEST_ASSERT_NOT_NULL(MakeTempDir(dir));
+    char path[128], tmp[160];
+    snprintf(path, sizeof(path), "%s/f.txt", dir);
+    for (int round = 0; round < 2; ++round) {
+        FILE *fp = BeginAtomicWrite(path, tmp, sizeof(tmp));
+        TEST_ASSERT_NOT_NULL(fp);
+        fprintf(fp, "round %d\n", round);
+        TEST_ASSERT_TRUE(CommitAtomicWrite(fp, tmp, path));
+        TEST_ASSERT_FALSE(file_exists(tmp));
+    }
+    FILE *fp = fopen(path, "r");
+    TEST_ASSERT_NOT_NULL(fp);
+    char line[32];
+    TEST_ASSERT_EQUAL_INT(READLINE_OK, ReadLine(fp, line, sizeof(line)));
+    TEST_ASSERT_EQUAL_STRING("round 1", line);
+    fclose(fp);
+}
+
 int main(void) {
     UNITY_BEGIN();
 
     // Critical null pointer tests first (fail fast)
     RUN_TEST(test_MoveActor_NullActorDoesNotCrash);
-    RUN_TEST(test_AddLeaderboardEntry_WithNullLeaderboard);
-    RUN_TEST(test_LoadLeaderboard_WithNullPointer);
-    RUN_TEST(test_SaveLeaderboard_WithNullPointer);
     RUN_TEST(test_FindWarpAt_NullMapReturnsNull);
     RUN_TEST(test_FindNpcAt_NullMapReturnsNull);
     RUN_TEST(test_FindItemAt_NullMapReturnsNull);
@@ -3520,46 +2873,6 @@ int main(void) {
     RUN_TEST(test_LoadSaveGame_SkipsMalformedItemLine);
     RUN_TEST(test_LoadSaveGame_MalformedFirstLineMeansNoSave);
 
-    // Leaderboard tests
-    RUN_TEST(test_AddLeaderboardEntry_WithNullInitials);
-    RUN_TEST(test_AddLeaderboardEntry_WithEmptyInitials);
-    RUN_TEST(test_AddLeaderboardEntry_UppercasesAndStores);
-    RUN_TEST(test_AddLeaderboardEntry_AIWinnerUppercase);
-    RUN_TEST(test_AddLeaderboardEntry_UnknownWinnerDefaultsToPlayer);
-    RUN_TEST(test_AddLeaderboardEntry_SortedAscending);
-    RUN_TEST(test_AddLeaderboardEntry_ReplacesWorstWhenFull);
-    RUN_TEST(test_AddLeaderboardEntry_IgnoresSlowerThanWorst);
-    RUN_TEST(test_AddLeaderboardEntry_ZeroTime);
-    RUN_TEST(test_AddLeaderboardEntry_NegativeTime);
-    RUN_TEST(test_AddLeaderboardEntry_VeryLargeTime);
-    RUN_TEST(test_AddLeaderboardEntry_DuplicateTimes);
-    RUN_TEST(test_AddLeaderboardEntry_LongInitials);
-    RUN_TEST(test_AddLeaderboardEntry_SingleChar);
-    RUN_TEST(test_AddLeaderboardEntry_MixedCase);
-    RUN_TEST(test_AddLeaderboardEntry_SpecialCharacters);
-    RUN_TEST(test_AddLeaderboardEntry_MaintainsSortAfterMultipleAdds);
-    RUN_TEST(test_LoadLeaderboard_NonexistentFile);
-    RUN_TEST(test_LoadLeaderboard_IgnoresEntriesBeyondMax);
-    RUN_TEST(test_LoadLeaderboard_RejectsNaNSeconds);
-    RUN_TEST(test_LoadLeaderboard_RejectsNegativeSeconds);
-    RUN_TEST(test_LoadLeaderboard_RejectsUnknownWinner);
-    RUN_TEST(test_LoadLeaderboard_SkipsMalformedLine);
-    RUN_TEST(test_LoadLeaderboard_SkipsOversizedLine);
-    RUN_TEST(test_SaveLeaderboard_EmptyLeaderboard);
-    RUN_TEST(test_SaveLeaderboard_FailsGracefullyWhenDirUnwritable);
-    RUN_TEST(test_SaveAndLoadLeaderboard_PersistsSorted);
-    RUN_TEST(test_SaveAndLoadLeaderboard_PreservesPlayerWinner);
-    RUN_TEST(test_LoadLeaderboard_ShortInitialsPadded);
-    RUN_TEST(test_SaveAndLoadLeaderboard_FallsBackToCwdWhenHomeUnset);
-    RUN_TEST(test_LoadLeaderboard_RejectsMalformedSeconds);
-    RUN_TEST(test_LoadLeaderboard_RejectsBadFieldCountsAndInitials);
-    RUN_TEST(test_LoadLeaderboard_KeepsFastestWhenFileExceedsMax);
-    RUN_TEST(test_LoadLeaderboard_NormalizesInitialsLikeAdd);
-    RUN_TEST(test_AddLeaderboardEntry_RejectsUnstorableInitials);
-    RUN_TEST(test_SaveLeaderboard_SkipsUnstorableEntries);
-    RUN_TEST(test_SaveAndLoadLeaderboard_RoundTripsPaddedInitials);
-    RUN_TEST(test_SaveAndLoadLeaderboard_NegativeZeroTimeRoundTrips);
-
     // Coverage additions (tilemap, dialogue, actor, savegame) and game rules
     RUN_TEST(test_BoxCollidesTileMap_FlushRightOfWallAtLargeCoordsDoesNotCollide);
     RUN_TEST(test_BoxCollidesTileMap_FlushAboveWallAtLargeCoordsDoesNotCollide);
@@ -3628,8 +2941,6 @@ int main(void) {
     // FileIO, strict parsing, atomic saves, NPC blocking
     RUN_TEST(test_ParseWholeInt_AcceptsPlainAndPaddedValues);
     RUN_TEST(test_ParseWholeInt_RejectsMalformedAndOverflow);
-    RUN_TEST(test_ParseNonNegativeFloat_AcceptsDecimals);
-    RUN_TEST(test_ParseNonNegativeFloat_RejectsEverythingElse);
     RUN_TEST(test_ParseKeyedInt_RequiresKeywordSeparatorAndWholeValue);
     RUN_TEST(test_SplitFields_ExactCountOnly);
     RUN_TEST(test_CopyBoundedString_RejectsEmptyAndOversized);
@@ -3689,5 +3000,12 @@ int main(void) {
     RUN_TEST(test_ResolveSwordHits_OnlyInFrontAndOncePerSwing);
     RUN_TEST(test_ResolveContactDamage_HurtsAndPushesAway);
     RUN_TEST(test_ResolveContactDamage_IgnoresKnockedBackDefeatedAndDistant);
+    RUN_TEST(test_ReadLine_CrlfLineExactlyFillingBufferFits);
+    RUN_TEST(test_ReadLine_CarriageReturnThenTextIsStillTooLong);
+    RUN_TEST(test_VisibleTileRange_ClampsToMapAndView);
+    RUN_TEST(test_VisibleTileRange_RejectsOffMapAndBadInput);
+    RUN_TEST(test_UpdateEnemy_SlidesAroundWallWhileChasing);
+    RUN_TEST(test_UpdateEnemy_NoSlideWhenPlayerIsDirectlyBehindWall);
+    RUN_TEST(test_CommitAtomicWrite_SyncsAndReplaces);
     return UNITY_END();
 }

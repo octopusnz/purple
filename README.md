@@ -53,8 +53,8 @@ Compiles and runs the unit test suite using Unity framework.
 ### Fuzz Testing
 
 ```bash
-./compile.sh --fuzz       # Quick run: 60s per target (11 min total)
-./compile.sh --fuzz-long  # Extended run: 12 min per target (132 min total)
+./compile.sh --fuzz       # Quick run: 60s per target (7 min total)
+./compile.sh --fuzz-long  # Extended run: 12 min per target (84 min total)
 ```
 
 Runs coverage-guided fuzz testing on all game components using libFuzzer with AddressSanitizer and UndefinedBehaviorSanitizer.
@@ -132,9 +132,6 @@ purple/
 ├── tilemap.c/h              # Tile map parsing, tile/box collision, warp/NPC/item/enemy data
 ├── dialogue.c/h             # Dialogue script parsing
 ├── savegame.c/h             # Save-game persistence (room, spawn tile, collected items)
-├── leaderboard.c/h          # Leaderboard persistence and sorting (dormant: not
-│                             # currently used by main.c; kept in case a future win
-│                             # condition wants a "fastest completion" leaderboard again)
 ├── resource.c/h             # Resource file discovery with fallback paths
 ├── compile.sh               # Linux build script (production/debug/test/fuzz modes)
 ├── compile-mac.sh           # macOS (Homebrew) build script, same modes
@@ -147,10 +144,6 @@ purple/
 │   ├── fuzz_tilemap_parse.c       # Tile map file parser fuzzer (all sections)
 │   ├── fuzz_dialogue_parse.c      # Dialogue script parser fuzzer
 │   ├── fuzz_savegame_load.c       # Save-game file parser fuzzer
-│   ├── fuzz_leaderboard.c         # Leaderboard sorting fuzzer
-│   ├── fuzz_leaderboard_load.c    # Leaderboard file parser fuzzer
-│   ├── fuzz_leaderboard_save.c    # Leaderboard file writer fuzzer
-│   ├── fuzz_initials_roundtrip.c  # Leaderboard initials round-trip fuzzer
 │   └── fuzz_resource_path.c       # Resource path discovery fuzzer
 ├── test/
 │   └── test.c               # Unit tests (Unity framework)
@@ -165,7 +158,7 @@ purple/
 ├── build/                   # Compiled binaries and artifacts
 │   ├── main                 # Production binary
 │   ├── test_runner          # Test suite binary
-│   ├── fuzz_*               # Fuzzing binaries (11 targets)
+│   ├── fuzz_*               # Fuzzing binaries (7 targets)
 │   └── fuzz_artifacts/      # Failing fuzz inputs from the latest run (older
 │                             # runs' inputs in previous/)
 └── logs/                    # Debug analysis logs (ASAN, UBSan, Valgrind, etc.)
@@ -175,7 +168,7 @@ purple/
 
 ### Unit Tests
 
-The project includes 256 unit tests covering:
+The project includes 220 unit tests covering:
 
 - Actor movement, tile collision resolution, and walk-cycle animation
 - Combat: sword timing and reach, damage and invulnerability, knockback, enemy chasing and
@@ -184,8 +177,7 @@ The project includes 256 unit tests covering:
   `ENEMIES` sections (valid and malformed input)
 - Dialogue script parsing (valid and malformed input)
 - Save-game persistence (valid and malformed input)
-- Shared file helpers (line reading, strict number/field parsing, atomic writes)
-- Leaderboard sorting and persistence (dormant module, still fully tested)
+- Shared file helpers (line reading, strict integer/field parsing, atomic writes)
 - Resource file discovery
 - NaN/Inf handling and sanitization
 
@@ -197,7 +189,7 @@ Run tests with:
 
 ### Fuzz Test
 
-Eleven libFuzzer targets provide coverage-guided testing:
+Seven libFuzzer targets provide coverage-guided testing:
 
 1. **fuzz_actor_move**: Tests actor movement/collision resolution against a tile map
 2. **fuzz_actor_animation**: Tests the walk-cycle animation state machine
@@ -207,10 +199,7 @@ Eleven libFuzzer targets provide coverage-guided testing:
    `ITEMS`, and `ENEMIES` sections) against malformed input
 5. **fuzz_dialogue_parse**: Tests the dialogue script parser against malformed input
 6. **fuzz_savegame_load**: Tests the save-game file parser against malformed input
-7. **fuzz_leaderboard**: Tests entry sorting, max capacity, and edge cases
-8. **fuzz_leaderboard_load** / **fuzz_leaderboard_save**: Test the leaderboard file format
-9. **fuzz_initials_roundtrip**: Tests leaderboard initials round-tripping
-10. **fuzz_resource_path**: Tests resource path discovery
+7. **fuzz_resource_path**: Tests resource path discovery
 
 All fuzzers use AddressSanitizer and UndefinedBehaviorSanitizer for memory safety validation.
 
@@ -235,23 +224,6 @@ Progress (current room, spawn tile, and collected items) is stored at
 Saves are written atomically (to `save.txt.tmp`, then renamed into place), so a crash
 mid-save keeps the previous save. A saved spawn that no longer fits the map (out of
 bounds or on a solid tile) is replaced with a walkable one on load.
-
-## Leaderboard (dormant)
-
-`leaderboard.c/h` is not currently called by `main.c` (there's no win condition yet to
-record) but is kept, tested, and fuzzed as-is, in case a future win condition wants a
-"fastest completion" leaderboard again. When it was wired up (as the Pong version), it
-stored data at `$HOME/.purple/leaderboard.txt` and tracked:
-
-- Player initials (3 characters)
-- Winner type (P = Player, A = AI)
-- Time to win (in seconds)
-
-Only the 10 fastest wins are kept, sorted by completion time. The file is one
-`seconds;winner;initials` line per entry, parsed as strictly as the save file:
-malformed or overlong lines are skipped, and initials containing `;` or a line break are
-refused when added. The `winner` field is a Pong leftover and will need rethinking if
-the leaderboard is brought back.
 
 ## Credits
 

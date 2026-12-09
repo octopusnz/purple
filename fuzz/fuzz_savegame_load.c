@@ -8,7 +8,7 @@
     Description: Coverage-guided fuzz testing for LoadSaveGame file parsing
 
     Exercises the line-based save-game parser in savegame.c with arbitrary
-    byte sequences, mirroring fuzz_leaderboard_load.c's approach:
+    byte sequences:
       - Malformed first line (missing/extra fields, no semicolons, negative
         spawn coordinates)
       - Malformed item lines (missing fields, negative itemId) -- these must
@@ -101,9 +101,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     CheckInvariants(&save);
 
     /* ----- HOME-empty fallback path -----
-     * GetSaveGameDir falls back to "." when HOME is empty or unset. Exercise
-     * that branch the same way fuzz_leaderboard_load.c does, then restore
-     * HOME for subsequent fuzz iterations.
+     * GetDataDir falls back to "." when HOME is empty or unset. Exercise
+     * that branch, then restore HOME for subsequent fuzz iterations.
      */
     {
         setenv("HOME", "", 1);

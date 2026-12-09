@@ -57,6 +57,13 @@ int ResolveSpawnTile(const TileMap *map, int *tileX, int *tileY);
 const Warp* WarpTriggeredOnEnter(const TileMap *map, int prevX, int prevY,
                                  int tileX, int tileY);
 
+// The range of tiles a screen-sized view centered on cameraTarget (zoom 1,
+// as main.c's camera) can show, clamped to the map: columns *x0..*x1 and
+// rows *y0..*y1, inclusive. Returns 0 (outputs untouched) if no tile is
+// visible, an argument is NULL, or cameraTarget isn't finite.
+int VisibleTileRange(const TileMap *map, Vector2 cameraTarget, int screenWidth,
+                     int screenHeight, int *x0, int *y0, int *x1, int *y1);
+
 // True if the two boxes' interiors overlap. Boxes that only touch along an
 // edge don't overlap (matching BoxCollidesTileMap's flush-is-free rule).
 int BoxesOverlap(Rectangle a, Rectangle b);

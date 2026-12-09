@@ -4,7 +4,7 @@
     Copyright (c) 2026 Jacob Doherty
     SPDX-License-Identifier: MIT
     File: fileio.h
-    Description: Shared text-file helpers: line reading, strict number and
+    Description: Shared text-file helpers: line reading, strict integer and
                  field parsing, the per-user data directory, and atomic
                  (crash-safe) file replacement
 ========================================================================= */
@@ -37,13 +37,6 @@ int ReadMarker(FILE *fp, char *line, size_t size, const char *marker);
 // on failure.
 int ParseWholeInt(const char *s, int *out);
 
-// Parse s as one whole non-negative decimal number ("12", "12.", "12.345"),
-// allowing surrounding spaces/tabs. Stricter than strtof/sscanf("%f"):
-// rejects signs, exponents, hex floats, "nan"/"inf", trailing garbage, and
-// values too large for a finite float. Returns 1 and writes *out on
-// success; *out is untouched on failure.
-int ParseNonNegativeFloat(const char *s, float *out);
-
 // Parse "<keyword><space or tab><int>" (e.g. "WIDTH 10") as a whole line.
 int ParseKeyedInt(const char *line, const char *keyword, int *out);
 
@@ -69,7 +62,8 @@ void EnsureDataDirExists(void);
 
 // Atomic file replacement: write to "<path>.tmp", then rename over path on
 // success, so a crash or full disk mid-write leaves the previous file
-// intact instead of a truncated one.
+// intact instead of a truncated one. The data is flushed and fsync'd
+// before the rename, so this also holds across a power loss or OS crash.
 // BeginAtomicWrite returns the temp file (or NULL); tmpPath[tmpSize]
 // receives its name. CommitAtomicWrite closes it, checks for write errors,
 // and renames it into place, returning 1 on success; on any failure it

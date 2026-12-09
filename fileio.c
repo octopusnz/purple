@@ -4,19 +4,24 @@
     Copyright (c) 2026 Jacob Doherty
     SPDX-License-Identifier: MIT
     File: fileio.c
-    Description: Shared text-file helpers: line reading, strict number and
+    Description: Shared text-file helpers: line reading, strict integer and
                  field parsing, the per-user data directory, and atomic
                  (crash-safe) file replacement
 ========================================================================= */
 
+// fileno and fsync are POSIX, not C99: glibc hides them under -std=c99
+// unless asked. Must come before any system header. (A standard
+// feature-test macro, so clang-tidy's reserved-identifier check doesn't apply.)
+#define _POSIX_C_SOURCE 200809L  // NOLINT(bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
+
 #include "fileio.h"
 #include <errno.h>
 #include <limits.h>
-#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <unistd.h>
 
 int ReadLine(FILE *fp, char *line, size_t size)
 {
@@ -30,6 +35,12 @@ int ReadLine(FILE *fp, char *line, size_t size)
         // line, the line fit exactly; otherwise it's too long, so discard
         // the remainder and the next read starts on the following line.
         int c = fgetc(fp);
+        // A CRLF line that exactly fills the buffer leaves "\r\n" unread;
+        // its line break is "\r\n" (or "\r" at end of file), so it fits.
+        if (c == '\r') {
+            c = fgetc(fp);
+            if (c == EOF) c = '\n';
+        }
         if (c != '\n' && c != EOF) {
             while ((c = fgetc(fp)) != EOF && c != '\n') {}
             line[0] = '\0';
@@ -71,37 +82,6 @@ int ParseWholeInt(const char *s, int *out)
     if (*end != '\0') return 0;
 
     *out = (int)value;
-    return 1;
-}
-
-static int IsDigit(char c)
-{
-    return c >= '0' && c <= '9';
-}
-
-int ParseNonNegativeFloat(const char *s, float *out)
-{
-    if (!s || !out) return 0;
-    while (IsBlank(*s)) ++s;
-    // Check the shape first: strtof alone would also accept signs,
-    // exponents, hex floats, "nan" and "inf".
-    const char *p = s;
-    if (!IsDigit(*p)) return 0;
-    while (IsDigit(*p)) ++p;
-    if (*p == '.') {
-        ++p;
-        while (IsDigit(*p)) ++p;
-    }
-    const char *numberEnd = p;
-    while (IsBlank(*p)) ++p;
-    if (*p != '\0') return 0;
-
-    char *end = NULL;
-    errno = 0;
-    float value = strtof(s, &end);
-    if (end != numberEnd || errno == ERANGE || !isfinite(value)) return 0;
-
-    *out = value;
     return 1;
 }
 
@@ -183,7 +163,10 @@ FILE *BeginAtomicWrite(const char *path, char *tmpPath, size_t tmpSize)
 int CommitAtomicWrite(FILE *fp, const char *tmpPath, const char *path)
 {
     if (!fp) return 0;
-    int failed = ferror(fp);
+    // Flush and sync before the rename: without fsync, a power loss or OS
+    // crash can persist the rename before the data, leaving an empty file
+    // where the previous save used to be.
+    int failed = ferror(fp) || fflush(fp) != 0 || fsync(fileno(fp)) != 0;
     if (fclose(fp) != 0) failed = 1;
     if (!failed && rename(tmpPath, path) == 0) return 1;
     (void)remove(tmpPath);

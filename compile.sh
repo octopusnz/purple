@@ -64,8 +64,8 @@ if [ $# -gt 0 ]; then
         echo "  No arguments: Production build with optimizations"
         echo "  --debug or debug: Debug build with ASAN, UBSan, and Valgrind checks"
         echo "  --test or test: Build and run unit tests"
-        echo "  --fuzz or fuzz: Build and run coverage-guided fuzz testing (60s per target, 11 min total)"
-        echo "  --fuzz-long or fuzz-long: Extended fuzz testing (12 min per target, 132 min total)"
+        echo "  --fuzz or fuzz: Build and run coverage-guided fuzz testing (60s per target, 7 min total)"
+        echo "  --fuzz-long or fuzz-long: Extended fuzz testing (12 min per target, 84 min total)"
         echo "  --clean or clean: Remove all binaries and object files"
         exit 1
     fi
@@ -151,7 +151,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-asan ---"
-        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o build/main-asan \
+        gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o build/main-asan \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -162,7 +162,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-ubsan ---"
-        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o build/main-ubsan \
+        gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o build/main-ubsan \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -173,7 +173,7 @@ if [ "$DEBUG_MODE" = true ]; then
 
     {
         echo "--- Building main-valgrind ---"
-        gcc main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o build/main-valgrind \
+        gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o build/main-valgrind \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
@@ -216,7 +216,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Started: $(date)"
         echo ""
         echo "--- Building main-clang ---"
-        clang main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o build/main-clang \
+        clang main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o build/main-clang \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 -std=c99 -pipe \
             -lraylib -lm -lpthread -ldl -lrt -lX11 2>&1
@@ -235,7 +235,7 @@ if [ "$DEBUG_MODE" = true ]; then
 elif [ "$TEST_MODE" = true ]; then
     # Test build
     echo "Compiling tests..."
-    gcc resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c \
+    gcc resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c \
         /usr/local/include/unity/unity.c test/test.c \
         -o build/test_runner -Wall -Wextra -Wpedantic -std=c99 -pipe -I. \
         -lraylib -lm -lpthread -ldl -lrt -lX11
@@ -265,7 +265,7 @@ if [ "$DEBUG_MODE" = true ]; then
             --verbose --force --suppress=missingIncludeSystem \
             --suppress=staticFunction:resource.c --std=c99 \
             --checkers-report="$CHECKERS_REPORT" \
-            main.c leaderboard.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c 2>&1 || true
+            main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c 2>&1 || true
         echo ""
         echo "=== Checkers Report ==="
         cat "$CHECKERS_REPORT"
@@ -290,7 +290,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Clang-Tidy Version: $(clang-tidy --version 2>&1 | grep -i 'version' | head -1)"
         echo "Started: $(date)"
         echo ""
-        clang-tidy main.c resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -- \
+        clang-tidy main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -- \
             -std=c99 -I. -I/usr/include 2>&1 || true
         echo ""
         echo "Completed: $(date)"
@@ -313,7 +313,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Started: $(date)"
         echo ""
         scan-build -o build/scan-build-results gcc main.c \
-            resource.c leaderboard.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o /dev/null -std=c99 \
+            resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c fileio.c -o /dev/null -std=c99 \
             -lraylib -lm -lpthread -ldl -lrt -lX11 2>&1 || true
         echo ""
         echo "Completed: $(date)"
@@ -472,7 +472,7 @@ elif [ "$FUZZ_MODE" = true ]; then
     fi
 
     # Start the progress indicator (prints one line per new target)
-    fuzz_progress "$FUZZ_LOG" 11 &
+    fuzz_progress "$FUZZ_LOG" 7 &
     FUZZ_PROGRESS_PID=$!
 
     {
@@ -480,35 +480,11 @@ elif [ "$FUZZ_MODE" = true ]; then
         echo "Clang Version: $(clang --version | head -1)"
         echo "Started: $(date)"
         echo ""
-        echo "--- Building fuzz_leaderboard target ---"
-        clang leaderboard.c fileio.c fuzz/fuzz_leaderboard.c -o build/fuzz_leaderboard \
-            -fsanitize=fuzzer,address,undefined \
-            -fsanitize-coverage=inline-8bit-counters,indirect-calls \
-            -std=c99 -Wall -Wextra -g -O1 2>&1
-        echo ""
-        echo "--- Building fuzz_leaderboard_load target ---"
-        clang leaderboard.c fileio.c fuzz/fuzz_leaderboard_load.c -o build/fuzz_leaderboard_load \
-            -fsanitize=fuzzer,address,undefined \
-            -fsanitize-coverage=inline-8bit-counters,indirect-calls \
-            -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
-        echo ""
-        echo "--- Building fuzz_leaderboard_save target ---"
-        clang leaderboard.c fileio.c fuzz/fuzz_leaderboard_save.c -o build/fuzz_leaderboard_save \
-            -fsanitize=fuzzer,address,undefined \
-            -fsanitize-coverage=inline-8bit-counters,indirect-calls \
-            -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
-        echo ""
         echo "--- Building fuzz_resource_path target ---"
         clang resource.c fuzz/fuzz_resource_path.c -o build/fuzz_resource_path \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 2>&1
-        echo ""
-        echo "--- Building fuzz_initials_roundtrip target ---"
-        clang leaderboard.c fileio.c fuzz/fuzz_initials_roundtrip.c -o build/fuzz_initials_roundtrip \
-            -fsanitize=fuzzer,address,undefined \
-            -fsanitize-coverage=inline-8bit-counters,indirect-calls \
-            -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_tilemap_parse target ---"
         clang tilemap.c fileio.c fuzz/fuzz_tilemap_parse.c -o build/fuzz_tilemap_parse \
@@ -550,42 +526,10 @@ elif [ "$FUZZ_MODE" = true ]; then
         INITIAL_CORPUS_COUNT=$(find fuzz/corpus -type f 2>/dev/null | wc -l)
         echo "Corpus count: $INITIAL_CORPUS_COUNT"
         echo ""
-        echo "--- Running leaderboard fuzzer ($FUZZ_DESC) ---"
-        timeout $FUZZ_TIMEOUT ./build/fuzz_leaderboard \
-            -max_len=80 \
-            -artifact_prefix=build/fuzz_artifacts/leaderboard_ \
-            -use_value_profile=1 \
-            -timeout=2 \
-            fuzz/corpus/ 2>&1 || true
-        echo ""
-        echo "--- Running leaderboard load fuzzer ($FUZZ_DESC) ---"
-        timeout $FUZZ_TIMEOUT ./build/fuzz_leaderboard_load \
-            -max_len=2048 \
-            -artifact_prefix=build/fuzz_artifacts/lb_load_ \
-            -use_value_profile=1 \
-            -timeout=5 \
-            fuzz/corpus/ 2>&1 || true
-        echo ""
-        echo "--- Running leaderboard save fuzzer ($FUZZ_DESC) ---"
-        timeout $FUZZ_TIMEOUT ./build/fuzz_leaderboard_save \
-            -max_len=80 \
-            -artifact_prefix=build/fuzz_artifacts/lb_save_ \
-            -use_value_profile=1 \
-            -timeout=5 \
-            fuzz/corpus/ 2>&1 || true
-        echo ""
         echo "--- Running resource path fuzzer ($FUZZ_DESC) ---"
         timeout $FUZZ_TIMEOUT ./build/fuzz_resource_path \
             -max_len=512 \
             -artifact_prefix=build/fuzz_artifacts/resource_ \
-            -use_value_profile=1 \
-            -timeout=2 \
-            fuzz/corpus/ 2>&1 || true
-        echo ""
-        echo "--- Running initials roundtrip fuzzer ($FUZZ_DESC) ---"
-        timeout $FUZZ_TIMEOUT ./build/fuzz_initials_roundtrip \
-            -max_len=96 \
-            -artifact_prefix=build/fuzz_artifacts/initials_ \
             -use_value_profile=1 \
             -timeout=2 \
             fuzz/corpus/ 2>&1 || true
