@@ -89,7 +89,11 @@ After building, run the game:
 ## Gameplay
 
 - Walk around a room; solid tiles (walls, obstacles) block movement
-- The player is an animated sprite (placeholder art) with a directional walk cycle
+- The camera is zoomed 2× (`CAMERA_ZOOM` in `main.c`), showing about 19×9 tiles
+- Art is Kenney's Tiny Dungeon and Tiny Town pixel-art packs (16×16 tiles drawn at 2×):
+  a knight player, a wizard NPC, green slimes, brick walls, sand floors, and doorways.
+  Characters bob while walking and face left or right; the tile indices used are named
+  `ART_*` constants at the top of `main.c`
 - The camera scrolls to follow the player, clamped to the room's edges
 - Walking onto a door tile fades to black, loads the connected room, and fades back in;
   `room1.map` and `room2.map` are connected by one door each
@@ -150,7 +154,7 @@ purple/
 ├── resources/
 │   ├── maps/                # Tile map files (custom text format)
 │   ├── dialogue/            # Dialogue scripts (custom text format)
-│   ├── sprites/             # Sprite sheets (currently a generated placeholder)
+│   ├── kenney/              # Art: Kenney's Tiny Dungeon and Tiny Town sheets (CC0)
 │   ├── orbitron/            # Orbitron variable font files
 │   ├── RAY-LICENSE.txt      # Raylib license
 │   ├── UNITY-LICENSE.txt    # Unity test framework license
@@ -168,7 +172,7 @@ purple/
 
 ### Unit Tests
 
-The project includes 220 unit tests covering:
+The project includes 221 unit tests covering:
 
 - Actor movement, tile collision resolution, and walk-cycle animation
 - Combat: sword timing and reach, damage and invulnerability, knockback, enemy chasing and
@@ -230,6 +234,8 @@ bounds or on a solid tile) is replaced with a walkable one on load.
 - **Graphics Library**: [Raylib](https://www.raylib.com/)
 - **Test Framework**: [Unity](https://www.throwtheswitch.org/unity)
 - **Font**: [Orbitron](https://fonts.google.com/specimen/Orbitron)
+- **Art**: [Kenney](https://www.kenney.nl) — [Tiny Dungeon](https://opengameart.org/content/tiny-dungeon)
+  and [Tiny Town](https://opengameart.org/content/tiny-town) (CC0)
 
 ## License
 
@@ -240,3 +246,4 @@ Third-party licenses:
 - Raylib: [resources/RAY-LICENSE.txt](resources/RAY-LICENSE.txt)
 - Unity Test Framework: [resources/UNITY-LICENSE.txt](resources/UNITY-LICENSE.txt)
 - Orbitron Font: [resources/orbitron/OFL-LICENSE.txt](resources/orbitron/OFL-LICENSE.txt)
+- Kenney art (CC0, credit appreciated but not required): [resources/kenney/LICENSE.txt](resources/kenney/LICENSE.txt)

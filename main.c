@@ -21,8 +21,13 @@
 
 #define SCREEN_WIDTH 1200
 #define SCREEN_HEIGHT 600
+// World pixels are drawn at 2x: a whole number keeps every pixel-art pixel
+// the same size. The camera therefore sees VIEW_WIDTH x VIEW_HEIGHT world
+// pixels (about 19 x 9 tiles).
+#define CAMERA_ZOOM 2.0f
+#define VIEW_WIDTH ((int)((float)SCREEN_WIDTH / CAMERA_ZOOM))
+#define VIEW_HEIGHT ((int)((float)SCREEN_HEIGHT / CAMERA_ZOOM))
 #define PLAYER_SPEED 3.0f
-#define SPRITE_FRAME_SIZE 32.0f
 #define FADE_DURATION 0.25f
 #define TILE_ID_DOOR 2
 #define KEY_INTERACT KEY_ENTER
@@ -33,79 +38,145 @@
 #define ITEM_MARKER_RADIUS 6.0f
 #define HUD_FONT_SIZE 18
 
+// Art: Kenney's Tiny Dungeon and Tiny Town sheets (CC0, see
+// resources/kenney/LICENSE.txt): 12 columns of 16x16 tiles, no spacing,
+// drawn at 2x so one sheet tile fills one TILE_SIZE map tile. Indices are
+// row * 12 + column.
+#define SHEET_TILE 16.0f
+#define SHEET_COLUMNS 12
+#define ACTOR_SPRITE_SIZE 32.0f
+#define ART_FLOOR 48           // tiny-dungeon: plain sand floor
+#define ART_FLOOR_SPECKLED 49  // tiny-dungeon: sand floor with pebbles
+#define ART_WALL 40            // tiny-dungeon: grey brick
+#define ART_DOORWAY 33         // tiny-dungeon: open doorway in a stone frame
+#define ART_PLAYER 96          // tiny-dungeon: knight
+#define ART_NPC 84             // tiny-dungeon: wizard
+#define ART_SLIME 108          // tiny-dungeon: green slime
+#define ART_SWORD 104          // tiny-dungeon: sword, blade pointing up
+#define ART_KEY 117            // tiny-town: key
+
+typedef struct {
+    Texture2D dungeon;  // id 0 if it failed to load: draw shapes instead
+    Texture2D town;
+} Art;
+
 typedef enum {
     STATE_EXPLORING,
     STATE_TRANSITIONING,
     STATE_DIALOGUE
 } GameState;
 
+// Draw sheet tile `index` into dest (top-left and size, world space),
+// optionally mirrored horizontally and rotated (degrees, clockwise) about
+// dest's center.
+static void DrawSheetTile(Texture2D sheet, int index, Rectangle dest, float rotation,
+                          int flipX, Color tint)
+{
+    int column = index % SHEET_COLUMNS;
+    int row = index / SHEET_COLUMNS;
+    Rectangle src = {
+        (float)column * SHEET_TILE,
+        (float)row * SHEET_TILE,
+        flipX ? -SHEET_TILE : SHEET_TILE,
+        SHEET_TILE
+    };
+    Vector2 origin = { dest.width / 2.0f, dest.height / 2.0f };
+    Rectangle centered = { dest.x + origin.x, dest.y + origin.y, dest.width, dest.height };
+    DrawTexturePro(sheet, src, centered, origin, rotation, tint);
+}
+
 // Draws only the tiles the camera can see: a big room is mostly off screen.
-static void DrawTileMap(const TileMap *map, float tileSize, Vector2 cameraTarget)
+// Walls are brick, doors an open doorway, and floor is sand with a few
+// pebbly tiles scattered by a fixed per-tile hash (so they don't shimmer).
+static void DrawTileMap(const TileMap *map, float tileSize, Vector2 cameraTarget, const Art *art)
 {
     int x0, y0, x1, y1;
-    if (!VisibleTileRange(map, cameraTarget, SCREEN_WIDTH, SCREEN_HEIGHT, &x0, &y0, &x1, &y1)) return;
+    if (!VisibleTileRange(map, cameraTarget, VIEW_WIDTH, VIEW_HEIGHT, &x0, &y0, &x1, &y1)) return;
     for (int y = y0; y <= y1; ++y) {
         for (int x = x0; x <= x1; ++x) {
-            Color colour;
-            if (map->collision[y][x]) {
-                colour = (Color){60, 60, 80, 255};
-            } else if (map->tiles[y][x] == TILE_ID_DOOR) {
-                colour = (Color){150, 110, 60, 255};
-            } else {
-                colour = (Color){20, 20, 35, 255};
+            Rectangle dest = { (float)x * tileSize, (float)y * tileSize, tileSize, tileSize };
+            int isWall = map->collision[y][x] != 0;
+            int isDoor = !isWall && map->tiles[y][x] == TILE_ID_DOOR;
+            if (art->dungeon.id == 0) {
+                Color colour = isWall ? (Color){60, 60, 80, 255}
+                             : isDoor ? (Color){150, 110, 60, 255}
+                                      : (Color){20, 20, 35, 255};
+                DrawRectangleRec(dest, colour);
+                continue;
             }
-            DrawRectangle((int)((float)x * tileSize), (int)((float)y * tileSize),
-                          (int)tileSize, (int)tileSize, colour);
+            int index = ART_FLOOR;
+            if (isWall) {
+                index = ART_WALL;
+            } else if (isDoor) {
+                index = ART_DOORWAY;
+            } else if (((unsigned int)x * 73856093u ^ (unsigned int)y * 19349663u) % 7u == 0u) {
+                index = ART_FLOOR_SPECKLED;
+            }
+            DrawSheetTile(art->dungeon, index, dest, 0.0f, 0, WHITE);
         }
     }
 }
 
-// Draws a small gold marker at the center of every item tile not yet
-// recorded in *save -- an overlay independent of the tile grid, like NPCs,
-// not a tile-recoloring convention like doors (items disappear on pickup;
-// doors don't).
-static void DrawItems(const TileMap *map, float tileSize, const SaveGame *save)
+// Draws every item not yet recorded in *save as a key on its tile (there's
+// only the Rusty Key so far; items don't name their own art yet).
+static void DrawItems(const TileMap *map, float tileSize, const SaveGame *save, const Art *art)
 {
     for (int i = 0; i < map->itemCount; ++i) {
         const Item *item = &map->items[i];
         if (SaveGameHasItem(save, item->itemId)) continue;
 
-        Vector2 center = {
-            ((float)item->tileX + 0.5f) * tileSize,
-            ((float)item->tileY + 0.5f) * tileSize
-        };
-        DrawCircleV(center, ITEM_MARKER_RADIUS, (Color){230, 190, 60, 255});
+        Rectangle dest = { (float)item->tileX * tileSize, (float)item->tileY * tileSize,
+                           tileSize, tileSize };
+        if (art->town.id != 0) {
+            DrawSheetTile(art->town, ART_KEY, dest, 0.0f, 0, WHITE);
+        } else {
+            Vector2 center = { dest.x + tileSize / 2.0f, dest.y + tileSize / 2.0f };
+            DrawCircleV(center, ITEM_MARKER_RADIUS, (Color){230, 190, 60, 255});
+        }
     }
 }
 
-// Sprite sheet: SPRITE_FRAME_SIZE square cells, columns = animFrame
-// (0 = idle, 1/2 = walk cycle), rows = facing (matches the Direction enum
-// order exactly, so no translation table is needed). tint distinguishes
-// the player (WHITE) from NPCs (a warm tint) while reusing the same sheet.
-static void DrawActorSprite(const Actor *actor, Texture2D texture, Color tint)
+// Draws an actor as one sheet tile, centered on its (narrower) collision
+// box and bottom-aligned with it (feet on the ground). The art has a single
+// front-facing frame per character, so walking is shown as a small bob on
+// the first walk frame and the sprite mirrors when facing left.
+static void DrawActorSprite(const Actor *actor, Texture2D sheet, int index, Color fallback)
 {
-    if (texture.id == 0) {
-        // Asset failed to load: fall back to a placeholder box rather than
-        // drawing nothing or crashing.
+    if (sheet.id == 0) {
         Rectangle rec = { actor->position.x, actor->position.y, actor->width, actor->height };
-        DrawRectangleRounded(rec, 0.3f, 6, tint);
+        DrawRectangleRounded(rec, 0.3f, 6, fallback);
         return;
     }
+    float bob = (actor->animFrame == 1) ? -2.0f : 0.0f;
+    Rectangle dest = {
+        actor->position.x + actor->width / 2.0f - ACTOR_SPRITE_SIZE / 2.0f,
+        actor->position.y + actor->height - ACTOR_SPRITE_SIZE + bob,
+        ACTOR_SPRITE_SIZE,
+        ACTOR_SPRITE_SIZE
+    };
+    DrawSheetTile(sheet, index, dest, 0.0f, actor->facing == DIR_LEFT, WHITE);
+}
 
-    Rectangle src = {
-        (float)actor->animFrame * SPRITE_FRAME_SIZE,
-        (float)actor->facing * SPRITE_FRAME_SIZE,
-        SPRITE_FRAME_SIZE,
-        SPRITE_FRAME_SIZE
+// The swung sword, centered on its hitbox and rotated to point the way the
+// player faces (the sheet's blade points up).
+static void DrawSword(const Actor *player, const Art *art)
+{
+    Rectangle hitbox = SwordHitbox(player);
+    if (art->dungeon.id == 0) {
+        DrawRectangleRec(hitbox, (Color){220, 225, 240, 255});
+        return;
+    }
+    float rotation = (player->facing == DIR_RIGHT) ? 90.0f
+                   : (player->facing == DIR_DOWN)  ? 180.0f
+                   : (player->facing == DIR_LEFT)  ? 270.0f
+                                                   : 0.0f;
+    Rectangle dest = {
+        hitbox.x + hitbox.width / 2.0f - ACTOR_SPRITE_SIZE / 2.0f,
+        hitbox.y + hitbox.height / 2.0f - ACTOR_SPRITE_SIZE / 2.0f,
+        ACTOR_SPRITE_SIZE,
+        ACTOR_SPRITE_SIZE
     };
-    // Center the sprite horizontally on the (narrower) collision box, and
-    // bottom-align it with the collision box (feet on the ground), since the
-    // visual sprite is bigger than the collision box.
-    Vector2 dest = {
-        actor->position.x + actor->width / 2.0f - SPRITE_FRAME_SIZE / 2.0f,
-        actor->position.y + actor->height - SPRITE_FRAME_SIZE
-    };
-    DrawTextureRec(texture, src, dest, tint);
+    DrawSheetTile(art->dungeon, ART_SWORD, dest, rotation, 0, WHITE);
 }
 
 // True during the "off" half of each FLASH_PERIOD while timer runs, so a
@@ -115,25 +186,13 @@ static int FlashHidden(float timer)
     return timer > 0.0f && fmodf(timer, FLASH_PERIOD * 2.0f) < FLASH_PERIOD;
 }
 
-// Slimes are drawn as shapes (there's no enemy sprite sheet yet): a green
-// blob with eyes on the side it's facing, white while hurt.
-static void DrawEnemies(const Enemy *enemies, int count)
+// Live enemies, blinking while hurt.
+static void DrawEnemies(const Enemy *enemies, int count, const Art *art)
 {
     for (int i = 0; i < count; ++i) {
         const Enemy *enemy = &enemies[i];
-        if (!IsEnemyAlive(enemy)) continue;
-        const Actor *a = &enemy->actor;
-        Rectangle body = { a->position.x, a->position.y, a->width, a->height };
-        Color colour = FlashHidden(enemy->hurtTimer) ? WHITE : (Color){90, 200, 110, 255};
-        DrawRectangleRounded(body, 0.7f, 8, colour);
-
-        float cx = a->position.x + a->width / 2.0f;
-        float eyeY = a->position.y + a->height * 0.4f;
-        float shift = (a->facing == DIR_LEFT) ? -3.0f : (a->facing == DIR_RIGHT) ? 3.0f : 0.0f;
-        if (a->facing != DIR_UP) {
-            DrawCircleV((Vector2){cx - 4.0f + shift, eyeY}, 2.0f, (Color){20, 40, 25, 255});
-            DrawCircleV((Vector2){cx + 4.0f + shift, eyeY}, 2.0f, (Color){20, 40, 25, 255});
-        }
+        if (!IsEnemyAlive(enemy) || FlashHidden(enemy->hurtTimer)) continue;
+        DrawActorSprite(&enemy->actor, art->dungeon, ART_SLIME, (Color){90, 200, 110, 255});
     }
 }
 
@@ -228,9 +287,13 @@ int main(void)
     save.spawnTileX = spawnTileX;
     save.spawnTileY = spawnTileY;
 
-    // DrawActorSprite falls back to a placeholder box if this fails to load
-    // (texture.id == 0), so a missing/bad asset doesn't crash the game.
-    Texture2D playerTexture = LoadTexture(FindResourceFile("sprites/player.png"));
+    // Every Draw* function falls back to plain shapes for a sheet that fails
+    // to load (texture id 0), so a missing/bad asset doesn't crash the game.
+    // Pixel art: keep the default nearest-neighbour filtering so the 2x
+    // scaling stays crisp.
+    Art art;
+    art.dungeon = LoadTexture(FindResourceFile("kenney/tiny-dungeon.png"));
+    art.town = LoadTexture(FindResourceFile("kenney/tiny-town.png"));
 
     // NULL codepoints = all printable ASCII (32-126), so any character a
     // dialogue script or item name uses renders instead of showing as '?'.
@@ -267,7 +330,7 @@ int main(void)
         .offset = { (float)SCREEN_WIDTH / 2.0f, (float)SCREEN_HEIGHT / 2.0f },
         .target = { 0.0f, 0.0f },
         .rotation = 0.0f,
-        .zoom = 1.0f
+        .zoom = CAMERA_ZOOM
     };
 
     GameState gameState = STATE_EXPLORING;
@@ -476,24 +539,24 @@ int main(void)
             player.position.y + player.height / 2.0f
         };
         camera.target = ClampCameraTarget(playerCenter, mapWidthPx, mapHeightPx,
-                                           SCREEN_WIDTH, SCREEN_HEIGHT);
+                                           VIEW_WIDTH, VIEW_HEIGHT);
 
         // Draw
         BeginDrawing();
         ClearBackground((Color){10, 10, 25, 255});
 
         BeginMode2D(camera);
-        DrawTileMap(&map, TILE_SIZE, camera.target);
-        DrawItems(&map, TILE_SIZE, &save);
+        DrawTileMap(&map, TILE_SIZE, camera.target, &art);
+        DrawItems(&map, TILE_SIZE, &save, &art);
         for (int i = 0; i < npcActorCount; ++i) {
-            DrawActorSprite(&npcActors[i], playerTexture, (Color){255, 170, 80, 255});
+            DrawActorSprite(&npcActors[i], art.dungeon, ART_NPC, (Color){255, 170, 80, 255});
         }
-        DrawEnemies(enemies, enemyCount);
+        DrawEnemies(enemies, enemyCount, &art);
         if (!FlashHidden(playerCombat.invulnTimer)) {
-            DrawActorSprite(&player, playerTexture, WHITE);
+            DrawActorSprite(&player, art.dungeon, ART_PLAYER, WHITE);
         }
         if (IsAttacking(&playerCombat)) {
-            DrawRectangleRec(SwordHitbox(&player), (Color){220, 225, 240, 255});
+            DrawSword(&player, &art);
         }
         EndMode2D();
 
@@ -522,7 +585,8 @@ int main(void)
 
     // De-Initialization
     UnloadFont(dialogueFont);
-    UnloadTexture(playerTexture);
+    UnloadTexture(art.dungeon);
+    UnloadTexture(art.town);
     CloseWindow();
     return 0;
 }

@@ -2766,6 +2766,26 @@ void test_CommitAtomicWrite_SyncsAndReplaces(void) {
     fclose(fp);
 }
 
+// ==================== Art assets ====================
+
+void test_KenneySheets_LoadWithExpectedLayout(void) {
+    // main.c's ART_* indices assume 12x11 tiles of 16px, packed (no
+    // spacing): a different sheet would silently draw the wrong tiles.
+    const char *sheets[] = { "kenney/tiny-dungeon.png", "kenney/tiny-town.png" };
+    for (size_t i = 0; i < sizeof(sheets) / sizeof(sheets[0]); ++i) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/%s", find_resource_directory(), sheets[i]);
+        Image img = LoadImage(path);  // CPU-side only: no window/GPU needed
+        TEST_ASSERT_NOT_NULL_MESSAGE(img.data, sheets[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(12 * 16, img.width, sheets[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(11 * 16, img.height, sheets[i]);
+        UnloadImage(img);
+    }
+    char license[512];
+    snprintf(license, sizeof(license), "%s/kenney/LICENSE.txt", find_resource_directory());
+    TEST_ASSERT_TRUE(file_exists(license));
+}
+
 int main(void) {
     UNITY_BEGIN();
 
@@ -3007,5 +3027,6 @@ int main(void) {
     RUN_TEST(test_UpdateEnemy_SlidesAroundWallWhileChasing);
     RUN_TEST(test_UpdateEnemy_NoSlideWhenPlayerIsDirectlyBehindWall);
     RUN_TEST(test_CommitAtomicWrite_SyncsAndReplaces);
+    RUN_TEST(test_KenneySheets_LoadWithExpectedLayout);
     return UNITY_END();
 }
