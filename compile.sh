@@ -34,6 +34,7 @@ trap cleanup EXIT INT TERM
 # Check for mode
 DEBUG_MODE=false
 TEST_MODE=false
+LEAKS_MODE=false
 FUZZ_MODE=false
 FUZZ_LONG_MODE=false
 if [ $# -gt 0 ]; then
@@ -43,6 +44,9 @@ if [ $# -gt 0 ]; then
     elif [ "$1" = "--test" ] || [ "$1" = "test" ]; then
         TEST_MODE=true
         echo "Building and running UNIT TESTS..."
+    elif [ "$1" = "--leaks" ] || [ "$1" = "leaks" ]; then
+        LEAKS_MODE=true
+        echo "Building and running UNIT TESTS under a LEAK CHECKER..."
     elif [ "$1" = "--fuzz" ] || [ "$1" = "fuzz" ]; then
         FUZZ_MODE=true
         echo "Building coverage-guided FUZZ TESTING binaries..."
@@ -60,10 +64,12 @@ if [ $# -gt 0 ]; then
         exit 0
     else
         echo "Error: Invalid argument '$1'"
-        echo "Usage: $0 [--debug|debug|--test|test|--fuzz|fuzz|--fuzz-long|fuzz-long|--clean|clean]"
+        echo "Usage: $0 [--debug|debug|--test|test|--leaks|leaks|--fuzz|fuzz|--fuzz-long|fuzz-long|--clean|clean]"
         echo "  No arguments: Production build with optimizations"
         echo "  --debug or debug: Debug build with ASAN, UBSan, and Valgrind checks"
         echo "  --test or test: Build and run unit tests"
+        echo "  --leaks or leaks: Run the unit tests under this platform's leak checker"
+        echo "                    (macOS: leaks; Linux: Valgrind, else LeakSanitizer)"
         echo "  --fuzz or fuzz: Build and run coverage-guided fuzz testing (60s per target, 7 min total)"
         echo "  --fuzz-long or fuzz-long: Extended fuzz testing (12 min per target, 84 min total)"
         echo "  --clean or clean: Remove all binaries and object files"
@@ -80,7 +86,7 @@ mkdir -p logs
 
 # Each mode removes only the binaries it's about to rebuild, so (say) a
 # test run doesn't delete the game a production build just made.
-if [ "$FUZZ_MODE" = false ] && [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ]; then
+if [ "$FUZZ_MODE" = false ] && [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ] && [ "$LEAKS_MODE" = false ]; then
     if [ -f build/main ]; then
         echo "Removing old production binary..."
         rm build/main
@@ -244,7 +250,19 @@ elif [ "$TEST_MODE" = true ]; then
         /usr/local/include/unity/unity.c test/test.c \
         -o build/test_runner -Wall -Wextra -Wpedantic -std=c99 -pipe -I. \
         -lraylib -lm -lpthread -ldl -lrt -lX11
-elif [ "$FUZZ_MODE" = false ] && [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ]; then
+elif [ "$LEAKS_MODE" = true ]; then
+    # Leak-check build: tools/leakcheck.sh picks the checker for this
+    # platform and says which flags the binary needs for it.
+    LEAK_TOOL="$(tools/leakcheck.sh --tool)"
+    read -r -a LEAK_FLAGS <<< "$(tools/leakcheck.sh --flags)"
+    echo "Leak checker: $LEAK_TOOL"
+    echo "Compiling tests..."
+    gcc resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c economy.c npc.c particles.c weather.c daynight.c fileio.c \
+        /usr/local/include/unity/unity.c test/test.c \
+        -o build/test_runner-leaks -Wall -Wextra -Wpedantic -std=c99 -I. \
+        "${LEAK_FLAGS[@]}" \
+        -lraylib -lm -lpthread -ldl -lrt -lX11
+elif [ "$FUZZ_MODE" = false ] && [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ] && [ "$LEAKS_MODE" = false ]; then
     # Production build with size optimizations
     gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c economy.c npc.c particles.c weather.c daynight.c fileio.c -o build/main \
         -Wall -Wextra -Wpedantic -std=c99 -Os -s -flto=auto -pipe -DNDEBUG \
@@ -446,6 +464,51 @@ elif [ "$TEST_MODE" = true ]; then
     TOTAL_ELAPSED=$(format_elapsed_time "$TOTAL_ELAPSED_MS")
     echo ""
     echo "Total test execution time: ${TOTAL_ELAPSED}"
+
+elif [ "$LEAKS_MODE" = true ]; then
+    echo ""
+    echo "Running unit tests under $LEAK_TOOL..."
+    LEAKS_LOG="logs/leaks_$(date +%Y-%m-%d_%H-%M-%S).log"
+    LEAK_EXIT_CODE=0
+    {
+        echo "=== Leak Check ==="
+        echo "Checker: $LEAK_TOOL"
+        echo "Started: $(date)"
+        echo ""
+        tools/leakcheck.sh --run ./build/test_runner-leaks
+    } > "$LEAKS_LOG" 2>&1 || LEAK_EXIT_CODE=$?
+    echo "Completed: $(date)" >> "$LEAKS_LOG"
+
+    # Clean up old leak-check log files (keep only 2 most recent)
+    # shellcheck disable=SC2012
+    if [ "$(ls logs/leaks_*.log 2>/dev/null | wc -l)" -gt 2 ]; then
+        # shellcheck disable=SC2012
+        ls -t logs/leaks_*.log | sed -n '3,$p' | while read -r file; do
+            rm "$file"
+        done
+    fi
+
+    # The unit tests run under the checker, so a test failure shows up
+    # here too; Unity's summary line tells the two apart.
+    TEST_SUMMARY="$(grep -E "^[0-9]+ Tests [0-9]+ Failures" "$LEAKS_LOG" | tail -1 || true)"
+    echo "${TEST_SUMMARY:-Unit tests did not report a summary}"
+    if [ -n "$TEST_SUMMARY" ] && ! grep -qE " 0 Failures" <<< "$TEST_SUMMARY"; then
+        echo "Unit tests failed (see $LEAKS_LOG)"
+        exit 1
+    elif [ "$LEAK_EXIT_CODE" -eq 0 ]; then
+        echo "No leaks detected"
+    elif [ "$LEAK_EXIT_CODE" -eq 1 ]; then
+        echo "LEAKS OR MEMORY ERRORS DETECTED (see $LEAKS_LOG)"
+        exit 1
+    else
+        echo "Leak check could not run (exit code $LEAK_EXIT_CODE, see $LEAKS_LOG)"
+        exit "$LEAK_EXIT_CODE"
+    fi
+    TOTAL_END_TIME=$(date +%s%3N)
+    TOTAL_ELAPSED_MS=$((TOTAL_END_TIME - BUILD_START_TIME))
+    TOTAL_ELAPSED=$(format_elapsed_time "$TOTAL_ELAPSED_MS")
+    echo ""
+    echo "Total leak check time: ${TOTAL_ELAPSED}"
 
 elif [ "$FUZZ_MODE" = true ]; then
     echo ""
@@ -683,7 +746,7 @@ elif [ "$FUZZ_MODE" = true ]; then
     echo ""
     echo "Total fuzz execution time: ${TOTAL_ELAPSED}"
 
-elif [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ] && [ "$FUZZ_MODE" = false ] && [ "$FUZZ_LONG_MODE" = false ]; then
+elif [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ] && [ "$LEAKS_MODE" = false ] && [ "$FUZZ_MODE" = false ] && [ "$FUZZ_LONG_MODE" = false ]; then
     # Production mode total time
     TOTAL_END_TIME=$(date +%s%3N)
     TOTAL_ELAPSED_MS=$((TOTAL_END_TIME - BUILD_START_TIME))

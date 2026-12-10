@@ -52,6 +52,17 @@ Builds multiple variants with sanitizers and runs static analysis.
 
 Compiles and runs the unit test suite using Unity framework.
 
+### Leak Check
+
+```bash
+./compile.sh --leaks
+```
+
+Runs the unit test suite under the best leak checker the platform has, chosen
+by `tools/leakcheck.sh`: `leaks` on macOS (built in), Valgrind on Linux, or
+LeakSanitizer when Valgrind isn't installed. Set `LEAKCHECK_TOOL=leaks|valgrind|lsan`
+to pick one yourself. The report is saved under `logs/leaks_*.log`.
+
 ### Fuzz Testing
 
 ```bash
@@ -248,9 +259,10 @@ purple/
 ├── dialogue.c/h             # Dialogue script parsing (conversations and chatter)
 ├── savegame.c/h             # Save-game persistence (room, spawn tile, collected items)
 ├── resource.c/h             # Resource file discovery with fallback paths
-├── compile.sh               # Linux build script (production/debug/test/fuzz modes)
+├── compile.sh               # Linux build script (production/debug/test/leaks/fuzz modes)
 ├── compile-mac.sh           # macOS (Homebrew) build script, same modes
 ├── .clang-tidy              # clang-tidy checks and the project headers it lints
+├── tools/leakcheck.sh       # Picks and runs the platform's leak checker (for --leaks)
 ├── tools/mapgen/            # Map generator (mapgen.py) and the town's layouts (layouts.py)
 ├── fuzz/
 │   ├── corpus/              # Fuzzing corpus, kept between runs (local only, git-ignored)
