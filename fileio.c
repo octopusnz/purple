@@ -155,8 +155,14 @@ void EnsureDataDirExists(void)
 FILE *BeginAtomicWrite(const char *path, char *tmpPath, size_t tmpSize)
 {
     if (!path || !tmpPath || tmpSize == 0) return NULL;
-    int n = snprintf(tmpPath, tmpSize, "%s.tmp", path);
-    if (n < 0 || (size_t)n >= tmpSize) return NULL;
+    // Measured, then copied: a path too long for "<path>.tmp" is refused
+    // up front, so nothing is ever truncated (an snprintf here would be,
+    // as far as the compiler can tell).
+    static const char suffix[] = ".tmp";
+    size_t len = strlen(path);
+    if (len >= tmpSize || tmpSize - len < sizeof(suffix)) return NULL;
+    memcpy(tmpPath, path, len);
+    memcpy(tmpPath + len, suffix, sizeof(suffix));
     return fopen(tmpPath, "w");
 }
 

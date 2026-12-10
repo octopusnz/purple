@@ -977,7 +977,9 @@ int main(void)
             PlayerCombatMovement(&playerCombat, inputDx, inputDy, frameTime, &dx, &dy);
 
             // NPCs are solid: the player walks around them, not through.
-            Rectangle npcBoxes[TILEMAP_MAX_NPCS];
+            // (Zeroed so every entry is defined; only the first npcCount
+            // are filled and read.)
+            Rectangle npcBoxes[TILEMAP_MAX_NPCS] = { { 0 } };
             for (int i = 0; i < npcCount; ++i) {
                 npcBoxes[i] = (Rectangle){ npcs[i].actor.position.x, npcs[i].actor.position.y,
                                            npcs[i].actor.width, npcs[i].actor.height };

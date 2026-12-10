@@ -4676,6 +4676,7 @@ void test_BuyWare_NotEnoughGoldChangesNothing(void) {
 
 void test_BuyWare_OneOffWareSellsOnce(void) {
     const Ware *sword = WareOfKind("smithy", WARE_SWORD);
+    TEST_ASSERT_NOT_NULL(sword);
     SaveGame save = {0};
     save.gold = sword->price * 2;
     TEST_ASSERT_EQUAL_INT(SWORD_DAMAGE, SwordDamageFor(&save));
@@ -4691,6 +4692,8 @@ void test_BuyWare_OneOffWareSellsOnce(void) {
 void test_BuyWare_RefusesWhenFull(void) {
     const Ware *potion = WareOfKind("apothecary", WARE_POTION);
     const Ware *rope = WareOfKind("general", WARE_KEEPSAKE);
+    TEST_ASSERT_NOT_NULL(potion);
+    TEST_ASSERT_NOT_NULL(rope);
     SaveGame save = {0};
     save.gold = SAVEGAME_MAX_GOLD;
     save.potions = SAVEGAME_MAX_POTIONS;

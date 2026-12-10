@@ -27,7 +27,10 @@ find_gnu_gcc() {
     done
     command -v gcc 2>/dev/null || echo "gcc"
 }
+# Expanded once, here, on purpose: each tool's path is looked up at startup.
+# shellcheck disable=SC2139
 alias gcc="$(find_gnu_gcc)"
+# shellcheck disable=SC2139
 alias clang="$(command -v clang 2>/dev/null || echo "clang")"
 # Homebrew's LLVM keeps clang-tidy/scan-build out of PATH (it's keg-only), so
 # fall back to its bin directory when they aren't found on PATH.
@@ -54,7 +57,8 @@ skip_tool() {
 }
 
 # Warn if 'gcc' resolved to Apple clang (macOS ships /usr/bin/gcc as a clang alias)
-if gcc --version 2>&1 | grep -q "Apple clang"; then
+# Not piped: under pipefail, grep -q stopping early could fail the pipe.
+if grep -q "Apple clang" <<< "$(gcc --version 2>&1)"; then
     echo "Warning: 'gcc' resolves to Apple clang, not GNU GCC."
     echo "Install Homebrew GCC to get real GCC: brew install gcc"
 fi
