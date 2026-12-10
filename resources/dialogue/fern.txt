@@ -3,3 +3,13 @@ LINES
 Welcome to Fern cottage! Excuse the clutter.
 I press flowers from Lady Violet's garden into books.
 This one's from the year it snowed in midsummer. Look!
+
+LINES
+2
+Careful, that pile's my autumn collection.
+Maple, birch, and one leaf I still can't name.
+
+LINES
+2
+Granny Bramble taught me which flowers keep their colour.
+The violets keep it best. Lady Violet won't hear otherwise.

@@ -2452,9 +2452,9 @@ void test_ShippedMaps_EveryNpcHasDialogueAndRoomToTalk(void) {
             const Npc *npc = &map.npcs[i];
             char path[512];
             snprintf(path, sizeof(path), "%s/%s", find_resource_directory(), npc->dialogueFile);
-            Dialogue dialogue;
-            TEST_ASSERT_TRUE_MESSAGE(LoadDialogue(&dialogue, path), npc->dialogueFile);
-            TEST_ASSERT_TRUE_MESSAGE(dialogue.lineCount > 0, npc->dialogueFile);
+            static DialogueSet script;
+            TEST_ASSERT_TRUE_MESSAGE(LoadDialogueSet(&script, path), npc->dialogueFile);
+            TEST_ASSERT_TRUE_MESSAGE(script.conversations[0].lineCount > 0, npc->dialogueFile);
             TEST_ASSERT_FALSE_MESSAGE(IsTileSolid(&map, npc->tileX, npc->tileY), npc->dialogueFile);
             TEST_ASSERT_NULL_MESSAGE(FindWarpAt(&map, npc->tileX, npc->tileY), npc->dialogueFile);
             // Someone must be able to stand next to them to talk.
@@ -2574,13 +2574,164 @@ void test_ShippedDialogue_LinesFitTheDialogueBox(void) {
             char path[512];
             snprintf(path, sizeof(path), "%s/%s", find_resource_directory(),
                      map.npcs[i].dialogueFile);
-            Dialogue dialogue;
-            TEST_ASSERT_TRUE_MESSAGE(LoadDialogue(&dialogue, path), map.npcs[i].dialogueFile);
-            for (int l = 0; l < dialogue.lineCount; ++l) {
-                TEST_ASSERT_TRUE_MESSAGE(strlen(dialogue.lines[l]) <= DIALOGUE_MAX_SHOWN_CHARS,
-                                         dialogue.lines[l]);
+            static DialogueSet script;
+            TEST_ASSERT_TRUE_MESSAGE(LoadDialogueSet(&script, path), map.npcs[i].dialogueFile);
+            for (int c = 0; c < script.conversationCount; ++c) {
+                const Dialogue *dialogue = &script.conversations[c];
+                for (int l = 0; l < dialogue->lineCount; ++l) {
+                    TEST_ASSERT_TRUE_MESSAGE(strlen(dialogue->lines[l]) <= DIALOGUE_MAX_SHOWN_CHARS,
+                                             dialogue->lines[l]);
+                }
             }
         }
+    }
+}
+
+void test_ShippedDialogue_PeopleVarySignsDont(void) {
+    // Every townsperson has several conversations to vary between; a sign
+    // always says the same thing.
+    static TileMap map;
+    for (size_t m = 0; m < SHIPPED_MAP_COUNT; ++m) {
+        LoadShippedMap(&map, SHIPPED_MAPS[m]);
+        for (int i = 0; i < map.npcCount; ++i) {
+            const char *file = map.npcs[i].dialogueFile;
+            char path[512];
+            snprintf(path, sizeof(path), "%s/%s", find_resource_directory(), file);
+            static DialogueSet script;
+            TEST_ASSERT_TRUE_MESSAGE(LoadDialogueSet(&script, path), file);
+            if (strncmp(file, "dialogue/sign_", 14) == 0) {
+                TEST_ASSERT_EQUAL_INT_MESSAGE(1, script.conversationCount, file);
+            } else {
+                TEST_ASSERT_TRUE_MESSAGE(script.conversationCount >= 3, file);
+            }
+        }
+    }
+}
+
+// ---- Dialogue sets (several conversations per script) ----
+
+void test_LoadDialogueSet_ReadsEveryConversation(void) {
+    const char *path = WriteTempDialogueFile(
+        "LINES\n2\nHello.\nWelcome!\n\nLINES\n1\nBack again?\n\n\nLINES\n3\nA\nB\nC\n\n");
+    TEST_ASSERT_NOT_NULL(path);
+    static DialogueSet set;
+    TEST_ASSERT_EQUAL_INT(1, LoadDialogueSet(&set, path));
+    TEST_ASSERT_EQUAL_INT(3, set.conversationCount);
+    TEST_ASSERT_EQUAL_INT(2, set.conversations[0].lineCount);
+    TEST_ASSERT_EQUAL_STRING("Welcome!", set.conversations[0].lines[1]);
+    TEST_ASSERT_EQUAL_STRING("Back again?", set.conversations[1].lines[0]);
+    TEST_ASSERT_EQUAL_INT(3, set.conversations[2].lineCount);
+    TEST_ASSERT_EQUAL_STRING("C", set.conversations[2].lines[2]);
+
+    // LoadDialogue still reads just the first.
+    Dialogue first;
+    TEST_ASSERT_EQUAL_INT(1, LoadDialogue(&first, path));
+    TEST_ASSERT_EQUAL_INT(2, first.lineCount);
+    TEST_ASSERT_EQUAL_STRING("Hello.", first.lines[0]);
+}
+
+void test_LoadDialogueSet_OneBlockIsOneConversation(void) {
+    const char *path = WriteTempDialogueFile("LINES\n1\nJust the one thing to say.\n");
+    TEST_ASSERT_NOT_NULL(path);
+    static DialogueSet set;
+    TEST_ASSERT_EQUAL_INT(1, LoadDialogueSet(&set, path));
+    TEST_ASSERT_EQUAL_INT(1, set.conversationCount);
+}
+
+void test_LoadDialogueSet_RejectsBadBlocks(void) {
+    static DialogueSet set;
+    const char *const bad[] = {
+        "LINES\n1\nHi\nstray text\n",                 // text between blocks
+        "LINES\n1\nHi\n\nLINE\n1\nHo\n",              // misspelled marker
+        "LINES\n1\nHi\n\nLINES\n2\nHo\n",             // block cut short
+        "LINES\n1\nHi\n\nLINES\n0\n",                 // empty block after the first
+        "LINES\n1\nHi\n\nLINES\nlots\nHo\n",          // bad count
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        const char *path = WriteTempDialogueFile(bad[i]);
+        TEST_ASSERT_NOT_NULL(path);
+        set.conversationCount = 99;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(0, LoadDialogueSet(&set, path), bad[i]);
+        TEST_ASSERT_EQUAL_INT(0, set.conversationCount);  // zeroed, not partial
+    }
+}
+
+void test_LoadDialogueSet_RejectsTooManyConversations(void) {
+    char content[1024] = "";
+    for (int i = 0; i <= DIALOGUE_MAX_CONVERSATIONS; ++i) {
+        strncat(content, "LINES\n1\nHi\n", sizeof(content) - strlen(content) - 1);
+    }
+    static DialogueSet set;
+    const char *path = WriteTempDialogueFile(content);
+    TEST_ASSERT_NOT_NULL(path);
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogueSet(&set, path));
+
+    // Exactly the maximum is fine.
+    content[0] = '\0';
+    for (int i = 0; i < DIALOGUE_MAX_CONVERSATIONS; ++i) {
+        strncat(content, "LINES\n1\nHi\n", sizeof(content) - strlen(content) - 1);
+    }
+    path = WriteTempDialogueFile(content);
+    TEST_ASSERT_NOT_NULL(path);
+    TEST_ASSERT_EQUAL_INT(1, LoadDialogueSet(&set, path));
+    TEST_ASSERT_EQUAL_INT(DIALOGUE_MAX_CONVERSATIONS, set.conversationCount);
+}
+
+void test_LoadDialogueSet_NullArgumentsAndMissingFile(void) {
+    static DialogueSet set;
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogueSet(NULL, "whatever.txt"));
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogueSet(&set, NULL));
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogueSet(&set, "/nonexistent/purple/dialogue.txt"));
+    TEST_ASSERT_EQUAL_INT(0, set.conversationCount);
+}
+
+void test_NextConversation_FirstTalkThenNeverTheSameTwiceInARow(void) {
+    static TalkMemory memory;
+    InitTalkMemory(&memory, 12345u);
+    TEST_ASSERT_EQUAL_INT(0, NextConversation(&memory, "dialogue/baker.txt", 3));
+    int seen[3] = { 1, 0, 0 };
+    int last = 0;
+    for (int talk = 0; talk < 300; ++talk) {
+        int next = NextConversation(&memory, "dialogue/baker.txt", 3);
+        TEST_ASSERT_TRUE(next >= 0 && next < 3);
+        TEST_ASSERT_NOT_EQUAL(last, next);
+        seen[next] = 1;
+        last = next;
+    }
+    TEST_ASSERT_TRUE(seen[1] && seen[2]);  // every conversation comes up
+}
+
+void test_NextConversation_EachNpcStartsFromTheirFirst(void) {
+    static TalkMemory memory;
+    InitTalkMemory(&memory, 0u);  // a zero seed is allowed
+    TEST_ASSERT_EQUAL_INT(0, NextConversation(&memory, "dialogue/mayor.txt", 3));
+    TEST_ASSERT_NOT_EQUAL(0, NextConversation(&memory, "dialogue/mayor.txt", 3));
+    // Talking to the mayor doesn't count as talking to the baker.
+    TEST_ASSERT_EQUAL_INT(0, NextConversation(&memory, "dialogue/baker.txt", 3));
+}
+
+void test_NextConversation_OneConversationIsAlwaysTheFirst(void) {
+    static TalkMemory memory;
+    InitTalkMemory(&memory, 7u);
+    for (int talk = 0; talk < 5; ++talk) {
+        TEST_ASSERT_EQUAL_INT(0, NextConversation(&memory, "dialogue/sign_north.txt", 1));
+    }
+    TEST_ASSERT_EQUAL_INT(0, NextConversation(NULL, "dialogue/baker.txt", 3));
+    TEST_ASSERT_EQUAL_INT(0, NextConversation(&memory, NULL, 3));
+}
+
+void test_NextConversation_FullMemoryStillPicksAValidOne(void) {
+    static TalkMemory memory;
+    InitTalkMemory(&memory, 99u);
+    char name[32];
+    for (int i = 0; i < TALK_MEMORY_MAX; ++i) {
+        snprintf(name, sizeof(name), "dialogue/npc%d.txt", i);
+        NextConversation(&memory, name, 3);
+    }
+    TEST_ASSERT_EQUAL_INT(TALK_MEMORY_MAX, memory.count);
+    for (int talk = 0; talk < 50; ++talk) {
+        int next = NextConversation(&memory, "dialogue/newcomer.txt", 3);
+        TEST_ASSERT_TRUE(next >= 0 && next < 3);
     }
 }
 
@@ -2605,9 +2756,12 @@ void test_ShippedText_UsesOnlyCharactersTheFontHas(void) {
             char path[512];
             snprintf(path, sizeof(path), "%s/%s", find_resource_directory(),
                      map.npcs[i].dialogueFile);
-            Dialogue dialogue;
-            TEST_ASSERT_TRUE_MESSAGE(LoadDialogue(&dialogue, path), map.npcs[i].dialogueFile);
-            for (int l = 0; l < dialogue.lineCount; ++l) AssertFontCanDraw(dialogue.lines[l]);
+            static DialogueSet script;
+            TEST_ASSERT_TRUE_MESSAGE(LoadDialogueSet(&script, path), map.npcs[i].dialogueFile);
+            for (int c = 0; c < script.conversationCount; ++c) {
+                const Dialogue *dialogue = &script.conversations[c];
+                for (int l = 0; l < dialogue->lineCount; ++l) AssertFontCanDraw(dialogue->lines[l]);
+            }
         }
         for (int i = 0; i < map.itemCount; ++i) AssertFontCanDraw(map.items[i].name);
     }
@@ -3937,6 +4091,16 @@ int main(void) {
     RUN_TEST(test_ShippedMaps_ItemIdsAreUniqueAndClearOfShopWares);
     RUN_TEST(test_ShippedDialogue_LinesFitTheDialogueBox);
     RUN_TEST(test_ShippedText_UsesOnlyCharactersTheFontHas);
+    RUN_TEST(test_ShippedDialogue_PeopleVarySignsDont);
+    RUN_TEST(test_LoadDialogueSet_ReadsEveryConversation);
+    RUN_TEST(test_LoadDialogueSet_OneBlockIsOneConversation);
+    RUN_TEST(test_LoadDialogueSet_RejectsBadBlocks);
+    RUN_TEST(test_LoadDialogueSet_RejectsTooManyConversations);
+    RUN_TEST(test_LoadDialogueSet_NullArgumentsAndMissingFile);
+    RUN_TEST(test_NextConversation_FirstTalkThenNeverTheSameTwiceInARow);
+    RUN_TEST(test_NextConversation_EachNpcStartsFromTheirFirst);
+    RUN_TEST(test_NextConversation_OneConversationIsAlwaysTheFirst);
+    RUN_TEST(test_NextConversation_FullMemoryStillPicksAValidOne);
     RUN_TEST(test_InitPlayerCombat_FullHealthNoTimers);
     RUN_TEST(test_TryStartAttack_RespectsSwingAndCooldown);
     RUN_TEST(test_TryStartAttack_NotWhenDefeatedOrNull);

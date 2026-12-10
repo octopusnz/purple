@@ -118,9 +118,12 @@ After building, run the game:
 - Doors and garden gates are one tile wide, so walking into one slides you sideways
   into line when you're slightly off-centre (corner assist, `MoveActorWithCornerAssist`
   in `game.c`)
-- About a dozen townsfolk and the signposts can be talked to: face one and press Space;
+- Over twenty townsfolk and the signposts can be talked to: face one and press Space;
   press Space again to advance each line and close the dialogue box. People turn to face
   you when you talk to them from the side
+- Each person has several conversations. The first time you talk to someone in a session
+  they say their first one (introductions and hints), and after that a different one at
+  random each time, never the same twice in a row. Signs always say the same thing
 - Walk onto an item to collect it automatically; a short "Got: ..." message confirms the
   pickup, and the item count shows in the top-left corner
 - Progress (current room, spawn point, gold, potions, and collected items) is saved
@@ -187,7 +190,10 @@ collision. After editing a layout, regenerate and commit the maps:
 python3 tools/mapgen/mapgen.py
 ```
 
-Dialogue scripts live in `resources/dialogue/` (format documented in `dialogue.h`).
+Dialogue scripts live in `resources/dialogue/` (format documented in `dialogue.h`). A
+script is one or more `LINES` blocks, each a conversation: a count, then that many lines.
+The first block is the one played on a first talk; add more blocks to give someone more
+to say.
 
 ## Project Structure
 
@@ -242,7 +248,7 @@ purple/
 
 ### Unit Tests
 
-The project includes 275 unit tests covering:
+The project includes 285 unit tests covering:
 
 - Actor movement, tile collision resolution, corner assist through doorways, and
   walk-cycle animation
@@ -255,12 +261,14 @@ The project includes 275 unit tests covering:
   transition), `NPCS` (with optional sprites and shops), `ITEMS`, and optional `ENEMIES` sections
   (valid and malformed input)
 - The shipped maps: only known art, slimes only in the Old Wood and away from its
-  entrance, every shopkeeper runs a real shop, every NPC's dialogue loads and they can
-  be reached, every door lands on open ground and has a way back, every shop and home
+  entrance, every shopkeeper runs a real shop, every NPC's dialogue loads (people have at
+  least three conversations, signs one) and they can be reached, every door lands on open ground and has a way back, every shop and home
   can be entered from town, a new game's spawn is open ground, item ids are unique and
   don't clash with shop wares, every dialogue line fits the dialogue box, and no shown text
   uses a character the font lacks
-- Dialogue script parsing (valid and malformed input)
+- Dialogue script parsing, including scripts with several conversations (valid and
+  malformed input), and choosing a conversation (the first on a first talk, never the
+  same twice in a row)
 - Save-game persistence, including gold and potions and saves from before gold existed
   (valid and malformed input)
 - Shared file helpers (line reading, strict integer/field parsing, atomic writes)
@@ -285,7 +293,8 @@ Seven libFuzzer targets provide coverage-guided testing:
    that nothing ends up in a wall, and that slimes never move into one another
 4. **fuzz_tilemap_parse**: Tests the tile map file parser (including the `OVERLAY`,
    `WARPS`, `NPCS`, `ITEMS`, and `ENEMIES` sections) against malformed input
-5. **fuzz_dialogue_parse**: Tests the dialogue script parser against malformed input
+5. **fuzz_dialogue_parse**: Tests the dialogue script parser (one conversation or
+   several) against malformed input, and checks conversation choice on what it parses
 6. **fuzz_savegame_load**: Tests the save-game file parser against malformed input
 7. **fuzz_resource_path**: Tests resource path discovery
 

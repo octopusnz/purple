@@ -3,3 +3,13 @@ LINES
 Shh... move slowly. They're friendly if you stay calm.
 The honey this year is lavender-sweet.
 Tilly sells it at the general store.
+
+LINES
+2
+See them dancing? That's how they share where the flowers are.
+Clever little things. Cleverer than some folk I know.
+
+LINES
+2
+I got stung eleven times my first summer.
+Now they barely notice me. I'm just part of the garden.

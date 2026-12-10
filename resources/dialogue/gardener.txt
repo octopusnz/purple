@@ -2,3 +2,13 @@ LINES
 2
 Mushrooms and marigolds, that's my patch.
 Don't eat the red ones. Trust me on that.
+
+LINES
+2
+Marigolds keep the beetles off. Old trick.
+The mayor thinks I planted them for her. I let her think it.
+
+LINES
+2
+Saw a slime at the edge of the Wood last week.
+It ate a whole cabbage and looked very pleased with itself.

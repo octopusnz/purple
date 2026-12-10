@@ -3,3 +3,13 @@ LINES
 Welcome to Tilly's! Have a look around.
 Rope, lamp oil, honey... we've a bit of everything.
 Short on coin? The slimes up in the Old Wood carry plenty, I hear.
+
+LINES
+2
+Back again! Something you forgot to pack?
+The honey's from our own beekeeper. Best in the valley.
+
+LINES
+2
+Rope's always handy. You never know when you'll need rope.
+Lamp oil too. The Old Wood gets dark under those trees.

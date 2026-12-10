@@ -4,3 +4,13 @@ Shh! I'm in the middle of a very important chapter.
 I'm writing a history of Lilac Hollow.
 Did you know the well is older than the town itself?
 Nobody remembers who dug it. Curious, isn't it?
+
+LINES
+2
+Chapter four: the Great Turnip Dispute.
+It ended badly. For the turnips, mostly.
+
+LINES
+2
+The Old Wood had a name once. Nobody wrote it down.
+That sort of thing keeps a historian up at night.

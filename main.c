@@ -647,6 +647,8 @@ int main(void)
 
     Dialogue activeDialogue;
     int dialogueLine = 0;
+    TalkMemory talkMemory;
+    InitTalkMemory(&talkMemory, (unsigned int)time(NULL));
 
     // Talking to a shopkeeper opens their shop once their dialogue closes.
     const Shop *pendingShop = NULL;
@@ -751,7 +753,14 @@ int main(void)
                     }
                     pendingShop = FindShop(npc->shop);
                     const char *dialoguePath = FindResourceFile(npc->dialogueFile);
-                    if (LoadDialogue(&activeDialogue, dialoguePath)) {
+                    // Their first conversation this session, then a
+                    // different one each time (see NextConversation).
+                    // Static: a whole script is 16 KB, kept off the stack.
+                    static DialogueSet script;
+                    if (LoadDialogueSet(&script, dialoguePath)) {
+                        int chosen = NextConversation(&talkMemory, npc->dialogueFile,
+                                                      script.conversationCount);
+                        activeDialogue = script.conversations[chosen];
                         // A valid but empty (0-line) script has nothing to
                         // show, so don't open an empty dialogue box.
                         if (activeDialogue.lineCount > 0) {

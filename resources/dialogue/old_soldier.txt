@@ -4,3 +4,13 @@ Hm? Ah, a young adventurer. I was one too, once.
 Thirty years I guarded the Old Wood road.
 Keep your sword arm loose and your boots dry.
 And never trust a slime that smiles.
+
+LINES
+2
+Slimes don't tire, and they don't give up.
+But they're slow. Strike, step back, strike again.
+
+LINES
+2
+Saw a giant one once, big as a hay cart.
+Or it was a hay cart. My eyes weren't what they were.

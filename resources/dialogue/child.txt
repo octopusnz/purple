@@ -3,3 +3,13 @@ LINES
 I dropped a coin down the well once. It never came back up.
 Hazel says there's a key hidden in her orchard!
 Do you think it opens a treasure chest?
+
+LINES
+2
+I'm going to be a hero when I grow up.
+Do heroes have to eat their vegetables?
+
+LINES
+2
+The guard up north says there are slimes in the Old Wood.
+I bet I could squash one. Mum says I'm not allowed to try.

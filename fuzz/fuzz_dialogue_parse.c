@@ -5,7 +5,8 @@
     SPDX-License-Identifier: MIT
     See LICENSE.txt for 3rd party library and other resource licenses.
     File: fuzz_dialogue_parse.c
-    Description: Coverage-guided fuzz testing for LoadDialogue file parsing
+    Description: Coverage-guided fuzz testing for LoadDialogue and
+                 LoadDialogueSet file parsing, and NextConversation
 
     Exercises the line-based dialogue script parser in dialogue.c with
     arbitrary byte sequences:
@@ -20,6 +21,16 @@
       2. On failure (return 0), dialogue.lineCount == 0
       3. Every line within lineCount is a null-terminated string strictly
          shorter than DIALOGUE_MAX_LINE_LEN
+
+    And after each LoadDialogueSet call on the same bytes:
+      4. conversationCount is within [0, DIALOGUE_MAX_CONVERSATIONS], and
+         0 on failure
+      5. On success, conversations[0] matches what LoadDialogue read, every
+         later conversation has at least one line, and every line is a
+         bounded, null-terminated string
+      6. Talking repeatedly (NextConversation) always picks a conversation
+         that exists, the first talk picks the first, and no talk repeats
+         the one before it (when there's more than one)
 ========================================================================= */
 
 #include <stdint.h>
@@ -27,6 +38,7 @@
 #include <stdio.h>
 #include <unistd.h>
 #include "../dialogue.h"
+#include "../game.h"
 
 static char s_path[64];
 
@@ -61,10 +73,45 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         if (strlen(dialogue.lines[i]) >= DIALOGUE_MAX_LINE_LEN) __builtin_trap();
     }
 
+    /* ----- Invariants 4-5: the whole script ----- */
+    static DialogueSet set;
+    int setOk = LoadDialogueSet(&set, s_path);
+    if (set.conversationCount < 0 || set.conversationCount > DIALOGUE_MAX_CONVERSATIONS) {
+        __builtin_trap();
+    }
+    if (!setOk && set.conversationCount != 0) __builtin_trap();
+    if (setOk) {
+        /* A valid script's first block is valid on its own. */
+        if (!ok || set.conversations[0].lineCount != dialogue.lineCount) __builtin_trap();
+        for (int c = 0; c < set.conversationCount; ++c) {
+            const Dialogue *conv = &set.conversations[c];
+            if (conv->lineCount < 0 || conv->lineCount > DIALOGUE_MAX_LINES) __builtin_trap();
+            if (c > 0 && conv->lineCount == 0) __builtin_trap();
+            for (int i = 0; i < conv->lineCount; ++i) {
+                if (strlen(conv->lines[i]) >= DIALOGUE_MAX_LINE_LEN) __builtin_trap();
+                if (c == 0 && strcmp(conv->lines[i], dialogue.lines[i]) != 0) __builtin_trap();
+            }
+        }
+
+        /* ----- Invariant 6: choosing what to say ----- */
+        static TalkMemory memory;
+        InitTalkMemory(&memory, size > 0 ? data[0] : 0u);
+        int last = -1;
+        for (int talk = 0; talk < 20; ++talk) {
+            int next = NextConversation(&memory, "dialogue/fuzz.txt", set.conversationCount);
+            if (next < 0 || next >= set.conversationCount) __builtin_trap();
+            if (talk == 0 && next != 0) __builtin_trap();
+            if (set.conversationCount > 1 && next == last) __builtin_trap();
+            last = next;
+        }
+    }
+
     /* NULL/empty-path safety, mirroring LoadTileMap's contract. */
     Dialogue d2;
     (void)LoadDialogue(NULL, s_path);
     (void)LoadDialogue(&d2, NULL);
+    (void)LoadDialogueSet(NULL, s_path);
+    (void)LoadDialogueSet(&set, NULL);
 
     return 0;
 }

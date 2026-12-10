@@ -615,10 +615,10 @@ elif [ "$FUZZ_MODE" = true ]; then
             -std=c99 -Wall -Wextra -g -O1 -I/opt/homebrew/include -lm 2>&1
         echo ""
         echo "--- Building fuzz_dialogue_parse target ---"
-        $FUZZ_CLANG dialogue.c fileio.c fuzz/fuzz_dialogue_parse.c -o build/fuzz_dialogue_parse \
+        $FUZZ_CLANG dialogue.c game.c tilemap.c actor.c fileio.c fuzz/fuzz_dialogue_parse.c -o build/fuzz_dialogue_parse \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
-            -std=c99 -Wall -Wextra -g -O1 2>&1
+            -std=c99 -Wall -Wextra -g -O1 -I/opt/homebrew/include -lm 2>&1
         echo ""
         echo "--- Building fuzz_savegame_load target ---"
         $FUZZ_CLANG savegame.c fileio.c fuzz/fuzz_savegame_load.c -o build/fuzz_savegame_load \

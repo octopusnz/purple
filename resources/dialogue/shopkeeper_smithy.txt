@@ -3,3 +3,13 @@ LINES
 Brannoc's the name. Steel's the game.
 That old blade won't cut a slime in one. This one will.
 Sixty gold, and not a coin less.
+
+LINES
+2
+Every blade I make, I test on the anvil first.
+The anvil's winning. Three years now.
+
+LINES
+2
+Slimes, eh? Their goo gets everywhere. Ruins a good edge.
+Clean your blade after. Trust me.

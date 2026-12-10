@@ -12,6 +12,7 @@
 #include "game.h"
 #include <math.h>
 #include <stddef.h>
+#include <string.h>
 
 Vector2 TileSpawnPosition(int tileX, int tileY)
 {
@@ -257,4 +258,64 @@ ArtSheet DecodeTileArt(int id, int *index)
     }
     if (sheet != ART_SHEET_NONE && index) *index = id - base;
     return sheet;
+}
+
+void InitTalkMemory(TalkMemory *memory, unsigned int seed)
+{
+    if (!memory) return;
+    memset(memory, 0, sizeof(*memory));
+    memory->rng = seed | 1u;  // xorshift32 must never hold 0
+}
+
+// xorshift32, as combat.c's enemy wandering uses.
+static unsigned int NextTalkRandom(unsigned int *state)
+{
+    unsigned int x = *state;
+    x ^= x << 13u;
+    x ^= x >> 17u;
+    x ^= x << 5u;
+    *state = x;
+    return x;
+}
+
+int NextConversation(TalkMemory *memory, const char *dialogueFile, int conversationCount)
+{
+    if (!memory || !dialogueFile) return 0;
+    if (memory->rng == 0u) memory->rng = 1u;
+
+    TalkRecord *record = NULL;
+    for (int i = 0; i < memory->count; ++i) {
+        if (strcmp(memory->records[i].dialogueFile, dialogueFile) == 0) {
+            record = &memory->records[i];
+            break;
+        }
+    }
+    if (!record && memory->count < TALK_MEMORY_MAX &&
+        strlen(dialogueFile) < sizeof(memory->records[0].dialogueFile)) {
+        record = &memory->records[memory->count++];
+        memcpy(record->dialogueFile, dialogueFile, strlen(dialogueFile) + 1);
+        record->talks = 0;
+        record->last = 0;
+    }
+    if (conversationCount <= 1) {
+        if (record) record->talks++;
+        return 0;
+    }
+
+    int choice;
+    if (record && record->talks == 0) {
+        choice = 0;
+    } else if (record) {
+        // Any of the others: pick among count - 1 and step over `last`.
+        unsigned int pick = NextTalkRandom(&memory->rng) % (unsigned int)(conversationCount - 1);
+        choice = (int)pick;
+        if (choice >= record->last) choice++;
+    } else {
+        choice = (int)(NextTalkRandom(&memory->rng) % (unsigned int)conversationCount);
+    }
+    if (record) {
+        record->talks++;
+        record->last = choice;
+    }
+    return choice;
 }

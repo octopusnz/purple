@@ -4,3 +4,14 @@ Come in, come in, dearie! Mind the cat.
 There's no cat. There used to be a cat.
 Would you like some tea? The pot's always warm here.
 Off you go then. Visit an old woman again soon.
+
+LINES
+3
+Back again, dearie? Sit, sit.
+When I was a girl, the Old Wood was full of berries, not slimes.
+Mind you, the berries bit too.
+
+LINES
+2
+Have you been eating properly? You look thin.
+Pop by the bakery. Tell them Granny sent you.

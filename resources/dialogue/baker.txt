@@ -3,3 +3,13 @@ LINES
 Fresh loaves at dawn, every day but market day.
 Mum says I'll run the bakery one day.
 I mostly just want to eat the buns.
+
+LINES
+2
+Want to know a secret? The burnt buns taste best.
+Don't tell Mum I said that.
+
+LINES
+2
+I can carry six loaves at once now. Well, five.
+The sixth one I eat on the way.

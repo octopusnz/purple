@@ -4,3 +4,13 @@ Welcome to my orchard! I'm Hazel.
 The amber pears are nearly ripe. Smell that?
 I lost my old shed key somewhere among the trees.
 Keep an eye out for it, would you?
+
+LINES
+2
+The pears love the morning sun on this side of the hill.
+The apples sulk if you look at them too long.
+
+LINES
+2
+My shed key was older than me, and twice as rusty.
+I keep meaning to have Brannoc cut a new one.

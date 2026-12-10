@@ -3,3 +3,13 @@ LINES
 Welcome, welcome! Mind the bubbling one, it bites.
 The red ones are ready at last: a swig mends most wounds.
 Drink one with 2 when you're hurt, dearie.
+
+LINES
+2
+Back for more? Wise. The Wood's no place to run dry.
+You can't carry more than five, mind. They clink.
+
+LINES
+2
+Ignore the smoke. It's meant to be that colour. Mostly.
+A swig mends three good knocks. Worth every coin.

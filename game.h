@@ -89,6 +89,35 @@ void MoveActorWithBlockers(Actor *actor, float dx, float dy, const TileMap *map,
 void MoveActorWithCornerAssist(Actor *actor, float dx, float dy, const TileMap *map,
                                float tileSize, const Rectangle *blockers, int count);
 
+// Who the player has talked to this session, so each NPC opens with their
+// first conversation and then varies (see NextConversation). Kept per
+// dialogue file -- one per NPC -- across rooms, and not saved: a new
+// session starts every NPC from their first conversation again.
+#define TALK_MEMORY_MAX 64
+
+typedef struct {
+    char dialogueFile[TILEMAP_MAX_PATH_LEN];
+    int talks;  // conversations had this session
+    int last;   // index of the last one
+} TalkRecord;
+
+typedef struct {
+    int count;
+    TalkRecord records[TALK_MEMORY_MAX];
+    unsigned int rng;  // xorshift32 state (never 0)
+} TalkMemory;
+
+// Nobody talked to yet; seed varies which conversations come up (0 is
+// allowed).
+void InitTalkMemory(TalkMemory *memory, unsigned int seed);
+
+// Which of an NPC's conversationCount conversations to play now, and
+// remember it: the first (0) the first time this session, then a random
+// one that isn't the one just played. One conversation is always 0. If
+// the memory is full, a newcomer gets a random one each time. Returns 0
+// for a NULL argument or conversationCount <= 1.
+int NextConversation(TalkMemory *memory, const char *dialogueFile, int conversationCount);
+
 // Map art ids (tile, overlay and NPC sprite cells) name a tile on one of
 // the two 12x11 Kenney sheets: 1000 + n is Tiny Town tile n, 2000 + n is
 // Tiny Dungeon tile n (n = row * 12 + column). 0 means "nothing here".

@@ -4,3 +4,13 @@ Ho there! Just in from the Saltmarsh Road.
 Fine town. Good ale, better bread,
 and nobody's tried to rob me yet.
 I'm told the smith here does honest work. Rare thing, that.
+
+LINES
+2
+I'm off to Millford next, if my boots hold.
+Two days by cart, they say. Four on foot, if you stop for ale.
+
+LINES
+2
+They say the well here is older than the town.
+On the Saltmarsh, they say the same about the mud.

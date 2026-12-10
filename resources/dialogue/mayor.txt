@@ -5,3 +5,13 @@ We're a small town, but a proud one.
 The gardens are our pride and joy.
 Visit the shops on the main street, and say hello to everyone.
 And if you hear odd noises from the Old Wood... ignore them.
+
+LINES
+2
+Settling in, I hope? Good, good.
+The harvest festival's coming. You simply must stay for it.
+
+LINES
+2
+The Watch tells me the Old Wood road is busy again.
+Busy with slimes, I gather. Do be careful out there.

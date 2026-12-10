@@ -516,10 +516,10 @@ elif [ "$FUZZ_MODE" = true ]; then
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_dialogue_parse target ---"
-        clang dialogue.c fileio.c fuzz/fuzz_dialogue_parse.c -o build/fuzz_dialogue_parse \
+        clang dialogue.c game.c tilemap.c actor.c fileio.c fuzz/fuzz_dialogue_parse.c -o build/fuzz_dialogue_parse \
             -fsanitize=fuzzer,address,undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
-            -std=c99 -Wall -Wextra -g -O1 2>&1
+            -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_savegame_load target ---"
         clang savegame.c fileio.c fuzz/fuzz_savegame_load.c -o build/fuzz_savegame_load \

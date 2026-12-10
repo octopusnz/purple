@@ -3,3 +3,13 @@ LINES
 Mind where you step! These turnips took all spring.
 The bees from the east garden keep the whole patch healthy.
 Best soil this side of the river, I reckon.
+
+LINES
+2
+Rain's coming, I can feel it in my knees.
+Good for the turnips, bad for the knees.
+
+LINES
+2
+Some say turnips are dull. Those folk have never grown one.
+Each one's different, if you look close enough.

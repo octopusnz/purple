@@ -3,3 +3,13 @@ LINES
 Careful near the looms! I'm working on the festival banners.
 Lady Violet's flowers give the best purple dye in the valley.
 That's how the town got its name, you know.
+
+LINES
+2
+The festival banners need forty yards of purple.
+I've done twelve. Don't tell the mayor.
+
+LINES
+2
+Every thread in Lilac Hollow passes through these looms.
+Your cloak could use mending, by the way.

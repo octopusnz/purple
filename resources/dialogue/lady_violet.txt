@@ -3,3 +3,13 @@ LINES
 Oh! I didn't hear you come in through the gate.
 I tend the flower garden. Every colour of the season grows here.
 Purple ones are my favourite. Well, naturally.
+
+LINES
+2
+Do mind the bed by the gate. The asters are sulking.
+Flowers sulk, you know. You just have to listen.
+
+LINES
+2
+The weaver buys my violets for her dye.
+Every purple banner in town started in this garden.
