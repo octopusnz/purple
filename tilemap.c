@@ -91,7 +91,7 @@ static int IsSaveSafe(const char *s)
 static int ParseWarpLine(char *line, Warp *warp)
 {
     char *f[5];
-    Warp w;
+    Warp w = {0};  // zeroed: copied out whole, so no stack bytes reach the map
     if (!SplitFields(line, ',', f, 5)) return 0;
     if (!ParseNonNegative(f[0], &w.triggerX) || !ParseNonNegative(f[1], &w.triggerY) ||
         !ParseNonNegative(f[3], &w.destTileX) || !ParseNonNegative(f[4], &w.destTileY)) {
@@ -112,7 +112,7 @@ static int ParseWarpLine(char *line, Warp *warp)
 static int ParseNpcLine(char *line, Npc *npc)
 {
     char *f[5];
-    Npc n;
+    Npc n = {0};
     int fields = 1;
     for (const char *p = line; *p; ++p) fields += (*p == ',');
     if (fields < 3 || fields > 5) return 0;
@@ -137,7 +137,7 @@ static int ParseNpcLine(char *line, Npc *npc)
 static int ParseItemLine(char *line, Item *item)
 {
     char *f[4];
-    Item it;
+    Item it = {0};
     if (!SplitFields(line, ',', f, 4)) return 0;
     if (!ParseNonNegative(f[0], &it.tileX) || !ParseNonNegative(f[1], &it.tileY) ||
         !ParseNonNegative(f[2], &it.itemId)) {
@@ -152,7 +152,7 @@ static int ParseItemLine(char *line, Item *item)
 static int ParseEnemyLine(char *line, EnemySpawn *enemy)
 {
     char *f[3];
-    EnemySpawn e;
+    EnemySpawn e = {0};
     if (!SplitFields(line, ',', f, 3)) return 0;
     if (!ParseNonNegative(f[0], &e.tileX) || !ParseNonNegative(f[1], &e.tileY)) return 0;
     if (strcmp(f[2], "slime") == 0) {
@@ -195,13 +195,10 @@ static int ReadCount(FILE *fp, char *line, size_t size, int max, int *out)
     return 1;
 }
 
-int LoadTileMap(TileMap *map, const char *path)
+int LoadTileMapFromStream(TileMap *map, FILE *fp)
 {
     if (!map) return 0;
     ClearMap(map);
-    if (!path) return 0;
-
-    FILE *fp = fopen(path, "r");
     if (!fp) return 0;
 
     char line[TILEMAP_LINE_BUFFER];
@@ -211,39 +208,33 @@ int LoadTileMap(TileMap *map, const char *path)
     if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
         !ParseKeyedInt(line, "WIDTH", &width) ||
         width <= 0 || width > TILEMAP_MAX_WIDTH) {
-        fclose(fp);
         return 0;
     }
 
     if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
         !ParseKeyedInt(line, "HEIGHT", &height) ||
         height <= 0 || height > TILEMAP_MAX_HEIGHT) {
-        fclose(fp);
         return 0;
     }
 
     if (!ReadMarker(fp, line, sizeof(line), "TILES")) {
-        fclose(fp);
         return 0;
     }
     for (int row = 0; row < height; ++row) {
         if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
             !ParseRow(line, width, map->tiles[row], TILEMAP_MAX_TILE_ID)) {
-            fclose(fp);
             ClearMap(map);
             return 0;
         }
     }
 
     if (!ReadMarker(fp, line, sizeof(line), "COLLISION")) {
-        fclose(fp);
         ClearMap(map);
         return 0;
     }
     for (int row = 0; row < height; ++row) {
         if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
             !ParseRowBytes(line, width, map->collision[row], 1)) {
-            fclose(fp);
             ClearMap(map);
             return 0;
         }
@@ -251,7 +242,6 @@ int LoadTileMap(TileMap *map, const char *path)
 
     // Optional OVERLAY grid, then the WARPS marker either way.
     if (ReadLine(fp, line, sizeof(line)) != READLINE_OK) {
-        fclose(fp);
         ClearMap(map);
         return 0;
     }
@@ -259,39 +249,33 @@ int LoadTileMap(TileMap *map, const char *path)
         for (int row = 0; row < height; ++row) {
             if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
                 !ParseRow(line, width, map->overlay[row], TILEMAP_MAX_TILE_ID)) {
-                fclose(fp);
                 ClearMap(map);
                 return 0;
             }
         }
         if (ReadLine(fp, line, sizeof(line)) != READLINE_OK) {
-            fclose(fp);
             ClearMap(map);
             return 0;
         }
     }
     if (strcmp(line, "WARPS") != 0) {
-        fclose(fp);
         ClearMap(map);
         return 0;
     }
     int warpCount = 0;
     if (!ReadCount(fp, line, sizeof(line), TILEMAP_MAX_WARPS, &warpCount)) {
-        fclose(fp);
         ClearMap(map);
         return 0;
     }
     for (int i = 0; i < warpCount; ++i) {
         Warp warp;
         if (ReadLine(fp, line, sizeof(line)) != READLINE_OK || !ParseWarpLine(line, &warp)) {
-            fclose(fp);
             ClearMap(map);
             return 0;
         }
         // ParseWarpLine already rejected negative coordinates; only the
         // upper bound against this map's grid needs checking here.
         if (warp.triggerX >= width || warp.triggerY >= height) {
-            fclose(fp);
             ClearMap(map);
             return 0;
         }
@@ -299,27 +283,23 @@ int LoadTileMap(TileMap *map, const char *path)
     }
 
     if (!ReadMarker(fp, line, sizeof(line), "NPCS")) {
-        fclose(fp);
         ClearMap(map);
         return 0;
     }
     int npcCount = 0;
     if (!ReadCount(fp, line, sizeof(line), TILEMAP_MAX_NPCS, &npcCount)) {
-        fclose(fp);
         ClearMap(map);
         return 0;
     }
     for (int i = 0; i < npcCount; ++i) {
         Npc npc;
         if (ReadLine(fp, line, sizeof(line)) != READLINE_OK || !ParseNpcLine(line, &npc)) {
-            fclose(fp);
             ClearMap(map);
             return 0;
         }
         // ParseNpcLine already rejected negative coordinates; only the
         // upper bound against this map's grid needs checking here.
         if (npc.tileX >= width || npc.tileY >= height) {
-            fclose(fp);
             ClearMap(map);
             return 0;
         }
@@ -327,27 +307,23 @@ int LoadTileMap(TileMap *map, const char *path)
     }
 
     if (!ReadMarker(fp, line, sizeof(line), "ITEMS")) {
-        fclose(fp);
         ClearMap(map);
         return 0;
     }
     int itemCount = 0;
     if (!ReadCount(fp, line, sizeof(line), TILEMAP_MAX_ITEMS, &itemCount)) {
-        fclose(fp);
         ClearMap(map);
         return 0;
     }
     for (int i = 0; i < itemCount; ++i) {
         Item item;
         if (ReadLine(fp, line, sizeof(line)) != READLINE_OK || !ParseItemLine(line, &item)) {
-            fclose(fp);
             ClearMap(map);
             return 0;
         }
         // ParseItemLine already rejected negative coordinates; only the
         // upper bound against this map's grid needs checking here.
         if (item.tileX >= width || item.tileY >= height) {
-            fclose(fp);
             ClearMap(map);
             return 0;
         }
@@ -360,7 +336,6 @@ int LoadTileMap(TileMap *map, const char *path)
     int result = ReadLineSkippingBlank(fp, line, sizeof(line));
     if (result == READLINE_OK && strcmp(line, "ENEMIES") == 0) {
         if (!ReadCount(fp, line, sizeof(line), TILEMAP_MAX_ENEMIES, &enemyCount)) {
-            fclose(fp);
             ClearMap(map);
             return 0;
         }
@@ -369,7 +344,6 @@ int LoadTileMap(TileMap *map, const char *path)
             if (ReadLine(fp, line, sizeof(line)) != READLINE_OK ||
                 !ParseEnemyLine(line, &enemy) ||
                 enemy.tileX >= width || enemy.tileY >= height) {
-                fclose(fp);
                 ClearMap(map);
                 return 0;
             }
@@ -381,7 +355,6 @@ int LoadTileMap(TileMap *map, const char *path)
     AmbientKind ambient = AMBIENT_NONE;
     if (result == READLINE_OK && strcmp(line, "AMBIENT") == 0) {
         if (ReadLine(fp, line, sizeof(line)) != READLINE_OK || !ParseAmbient(line, &ambient)) {
-            fclose(fp);
             ClearMap(map);
             return 0;
         }
@@ -395,12 +368,10 @@ int LoadTileMap(TileMap *map, const char *path)
     }
     // Nothing but blank lines may follow the last section.
     if (result != READLINE_EOF) {
-        fclose(fp);
         ClearMap(map);
         return 0;
     }
 
-    fclose(fp);
     map->width = width;
     map->height = height;
     map->warpCount = warpCount;
@@ -410,6 +381,19 @@ int LoadTileMap(TileMap *map, const char *path)
     map->ambient = ambient;
     map->outdoors = outdoors;
     return 1;
+}
+
+int LoadTileMap(TileMap *map, const char *path)
+{
+    if (!map) return 0;
+    ClearMap(map);
+    if (!path) return 0;
+
+    FILE *fp = fopen(path, "r");
+    if (!fp) return 0;
+    int ok = LoadTileMapFromStream(map, fp);
+    fclose(fp);
+    return ok;
 }
 
 int IsTileSolid(const TileMap *map, int tx, int ty)

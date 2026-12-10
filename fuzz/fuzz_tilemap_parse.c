@@ -5,7 +5,8 @@
     SPDX-License-Identifier: MIT
     See LICENSE.txt for 3rd party library and other resource licenses.
     File: fuzz_tilemap_parse.c
-    Description: Coverage-guided fuzz testing for LoadTileMap file parsing
+    Description: Coverage-guided fuzz testing for tile map parsing
+    (LoadTileMapFromStream, fed from memory)
     and the IsTileSolid / BoxCollidesTileMap / FindWarpAt /
     FindItemAt queries.
 
@@ -48,22 +49,34 @@
           map.outdoors is 0 or 1 (0 on failure)
 ========================================================================= */
 
+// fmemopen is POSIX.1-2008, not C99: glibc hides it under -std=c99 unless
+// asked. Must come before any system header.
+#define _POSIX_C_SOURCE 200809L
+
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <math.h>
-#include <unistd.h>
 #include "../tilemap.h"
 
-static char s_path[64];
-
-int LLVMFuzzerInitialize(int *argc, char ***argv)
+// Parses the input as a map file straight from memory: no temp file, so
+// the fuzzer never waits on the disk (a filesystem stall once held an
+// fopen for 31 s and was reported as a parser timeout) and runs faster.
+static int LoadTileMapFromBytes(TileMap *map, const uint8_t *data, size_t size)
 {
-    (void)argc;
-    (void)argv;
-    snprintf(s_path, sizeof(s_path), "/tmp/fuzz_tilemap_%d.map", (int)getpid());
-    return 0;
+    // POSIX lets fmemopen refuse a zero-length buffer, so an empty input is
+    // a one-byte stream whose byte is read off first: the parser then sees
+    // exactly what an empty file gives it, immediate end of file.
+    static char emptyByte[1];
+    // A read-only ("r") stream never writes, so casting away const is safe.
+    FILE *fp = (size == 0) ? fmemopen(emptyByte, 1, "r")
+                           : fmemopen((void *)(uintptr_t)data, size, "r");
+    if (!fp) return -1;
+    if (size == 0) (void)fgetc(fp);
+    int ok = LoadTileMapFromStream(map, fp);
+    fclose(fp);
+    return ok;
 }
 
 // Probe IsTileSolid/BoxCollidesTileMap/FindWarpAt/FindItemAt with
@@ -79,13 +92,9 @@ static void ProbeCollision(const TileMap *map, int tx, int ty, Rectangle box, fl
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-    FILE *fp = fopen(s_path, "wb");
-    if (!fp) return 0;
-    fwrite(data, 1, size, fp);
-    fclose(fp);
-
     TileMap map;
-    int ok = LoadTileMap(&map, s_path);
+    int ok = LoadTileMapFromBytes(&map, data, size);
+    if (ok < 0) return 0;  // no stream (out of memory): nothing to check
 
     /* ----- Invariant 1: dimensions must be within the fixed capacity ----- */
     if (map.width < 0 || map.width > TILEMAP_MAX_WIDTH) __builtin_trap();

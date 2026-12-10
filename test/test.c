@@ -456,6 +456,58 @@ void test_LoadTileMap_ValidFixture(void) {
     TEST_ASSERT_EQUAL_UINT8(1, map.collision[1][1]);
 }
 
+void test_LoadTileMapFromStream_NullArgs(void) {
+    TileMap map;
+    map.width = 99;  // must be cleared even on failure
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMapFromStream(&map, NULL));
+    TEST_ASSERT_EQUAL_INT(0, map.width);
+    TEST_ASSERT_EQUAL_INT(0, map.height);
+
+    FILE *fp = fopen(TestRoomMapPath(), "r");
+    TEST_ASSERT_NOT_NULL(fp);
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMapFromStream(NULL, fp));
+    fclose(fp);
+}
+
+// LoadTileMap is a wrapper around the stream parser, so parsing an open
+// stream must give exactly the same map, byte for byte (both start from a
+// zeroed map, so padding compares equal too).
+void test_LoadTileMapFromStream_MatchesLoadTileMap(void) {
+    const char *maps[] = { "test_room.map", "town.map", "old_wood.map" };
+    for (size_t i = 0; i < sizeof(maps) / sizeof(maps[0]); ++i) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/maps/%s", find_resource_directory(), maps[i]);
+        static TileMap fromPath, fromStream;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, LoadTileMap(&fromPath, path), maps[i]);
+        FILE *fp = fopen(path, "r");
+        TEST_ASSERT_NOT_NULL(fp);
+        int ok = LoadTileMapFromStream(&fromStream, fp);
+        fclose(fp);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, ok, maps[i]);
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&fromPath, &fromStream, sizeof(TileMap), maps[i]);
+    }
+}
+
+// The caller owns the stream: the parser must not close it, on failure or
+// on success.
+void test_LoadTileMapFromStream_LeavesStreamOpen(void) {
+    const char *path = WriteTempMapFile("NOTWIDTH 10\nHEIGHT 8\nTILES\n");
+    TEST_ASSERT_NOT_NULL(path);
+    FILE *fp = fopen(path, "r");
+    TEST_ASSERT_NOT_NULL(fp);
+    TileMap map;
+    TEST_ASSERT_EQUAL_INT(0, LoadTileMapFromStream(&map, fp));
+    TEST_ASSERT_EQUAL_INT(0, fseek(fp, 0, SEEK_SET));  // still usable
+    TEST_ASSERT_EQUAL_INT('N', fgetc(fp));
+    TEST_ASSERT_EQUAL_INT(0, fclose(fp));
+
+    fp = fopen(TestRoomMapPath(), "r");
+    TEST_ASSERT_NOT_NULL(fp);
+    TEST_ASSERT_EQUAL_INT(1, LoadTileMapFromStream(&map, fp));
+    TEST_ASSERT_EQUAL_INT(EOF, fgetc(fp));  // read to the end, still open
+    TEST_ASSERT_EQUAL_INT(0, fclose(fp));
+}
+
 void test_LoadTileMap_RejectsBadHeader(void) {
     const char *path = WriteTempMapFile("NOTWIDTH 10\nHEIGHT 8\nTILES\n");
     TEST_ASSERT_NOT_NULL(path);
@@ -4988,6 +5040,9 @@ int main(void) {
     RUN_TEST(test_LoadTileMap_NullMapDoesNotCrash);
     RUN_TEST(test_LoadTileMap_NullPathReturnsEmptyMap);
     RUN_TEST(test_LoadTileMap_NonexistentFile);
+    RUN_TEST(test_LoadTileMapFromStream_NullArgs);
+    RUN_TEST(test_LoadTileMapFromStream_MatchesLoadTileMap);
+    RUN_TEST(test_LoadTileMapFromStream_LeavesStreamOpen);
     RUN_TEST(test_LoadTileMap_ValidFixture);
     RUN_TEST(test_LoadTileMap_RejectsBadHeader);
     RUN_TEST(test_LoadTileMap_RejectsOutOfRangeDimensions);

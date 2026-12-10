@@ -13,6 +13,7 @@
 #define TILEMAP_H
 
 #include <raylib/raylib.h>
+#include <stdio.h>
 
 #define TILEMAP_MAX_WIDTH 64
 #define TILEMAP_MAX_HEIGHT 64
@@ -110,6 +111,13 @@ typedef struct {
 // ignored, but any other trailing text (e.g. a misspelled marker) fails the
 // load rather than silently dropping a room's enemies.
 int LoadTileMap(TileMap *map, const char *path);
+
+// Parses a map from an already-open stream, from its current position to
+// its end, with the same format and guarantees as LoadTileMap (on failure
+// the map is left empty). The caller owns and closes fp. LoadTileMap is a
+// thin wrapper that opens the file; the fuzzer feeds this an in-memory
+// stream so it never touches the disk.
+int LoadTileMapFromStream(TileMap *map, FILE *fp);
 
 // True if tile (tx,ty) is solid. Out-of-bounds coordinates are solid (a
 // player can't walk off the edge of the map). A NULL map is solid.
