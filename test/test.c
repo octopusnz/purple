@@ -4645,6 +4645,34 @@ void test_CornerAssist_WorksHorizontallyAndIgnoresDiagonalsAndNull(void) {
     MoveActorWithCornerAssist(&f, 0.0f, -3.0f, NULL, TILE_SIZE, NULL, 0);
 }
 
+void test_CornerAssist_HugePositionsDoNotOverflowTileIndex(void) {
+    // Found by fuzz_actor_move: a centre so far out (or a tile size so
+    // small) that centre / tileSize is beyond int, or infinite, made the
+    // tile-index casts undefined behaviour. Corner assist must just not
+    // slide. Only a UBSan build sees the UB itself; this pins the behaviour.
+    TileMap map;
+    MakeDoorwayMap(&map);
+    const float positions[] = { 1.0e30f, -1.0e30f, 3.0e9f, -2147483648.0f, FLT_MAX, -FLT_MAX };
+    const float tileSizes[] = { TILE_SIZE, 1.0f, 1.0e-30f };
+    for (size_t p = 0; p < sizeof(positions) / sizeof(positions[0]); ++p) {
+        for (size_t t = 0; t < sizeof(tileSizes) / sizeof(tileSizes[0]); ++t) {
+            Actor a = ActorAtTile(2, 2, DIR_UP);
+            a.position.x = positions[p];
+            a.position.y = positions[p];
+            Actor b = a;
+            MoveActorWithCornerAssist(&a, 0.0f, -3.0f, &map, tileSizes[t], NULL, 0);
+            MoveActorWithBlockers(&b, 0.0f, -3.0f, &map, tileSizes[t], NULL, 0);
+            TEST_ASSERT_EQUAL_FLOAT(b.position.x, a.position.x);
+            TEST_ASSERT_EQUAL_FLOAT(b.position.y, a.position.y);
+            a = b;
+            MoveActorWithCornerAssist(&a, -3.0f, 0.0f, &map, tileSizes[t], NULL, 0);
+            MoveActorWithBlockers(&b, -3.0f, 0.0f, &map, tileSizes[t], NULL, 0);
+            TEST_ASSERT_EQUAL_FLOAT(b.position.x, a.position.x);
+            TEST_ASSERT_EQUAL_FLOAT(b.position.y, a.position.y);
+        }
+    }
+}
+
 // ==================== Gold and shops ====================
 
 void test_SaveAndLoadSaveGame_RoundTripsGoldAndPotions(void) {
@@ -4954,6 +4982,11 @@ void test_ResolveSwordHits_UsesTheSwordsDamage(void) {
 }
 
 int main(void) {
+    // Line-buffer stdout. When LeakSanitizer finds a leak it ends the
+    // process without flushing stdio, so with full buffering (the default
+    // when output goes to a log) the last results and Unity's summary were
+    // lost, and a test failure could pass for a leak.
+    setvbuf(stdout, NULL, _IOLBF, 0);
     UNITY_BEGIN();
 
     // Critical null pointer tests first (fail fast)
@@ -5282,6 +5315,7 @@ int main(void) {
     RUN_TEST(test_CornerAssist_NoSlideWhenBlockerInOpening);
     RUN_TEST(test_CornerAssist_UnblockedMoveIsUnchanged);
     RUN_TEST(test_CornerAssist_WorksHorizontallyAndIgnoresDiagonalsAndNull);
+    RUN_TEST(test_CornerAssist_HugePositionsDoNotOverflowTileIndex);
 
     // Gold and shops
     RUN_TEST(test_SaveAndLoadSaveGame_RoundTripsGoldAndPotions);

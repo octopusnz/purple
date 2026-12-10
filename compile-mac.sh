@@ -656,43 +656,43 @@ elif [ "$FUZZ_MODE" = true ]; then
         echo ""
         echo "--- Building fuzz_resource_path target ---"
         $FUZZ_CLANG resource.c fuzz/fuzz_resource_path.c -o build/fuzz_resource_path \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 2>&1
         echo ""
         echo "--- Building fuzz_tilemap_parse target ---"
         $FUZZ_CLANG tilemap.c fileio.c fuzz/fuzz_tilemap_parse.c -o build/fuzz_tilemap_parse \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -I/opt/homebrew/include -lm 2>&1
         echo ""
         echo "--- Building fuzz_actor_move target ---"
         $FUZZ_CLANG game.c tilemap.c actor.c fileio.c fuzz/fuzz_actor_move.c -o build/fuzz_actor_move \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -I/opt/homebrew/include -lm 2>&1
         echo ""
         echo "--- Building fuzz_actor_animation target ---"
         $FUZZ_CLANG tilemap.c actor.c fileio.c fuzz/fuzz_actor_animation.c -o build/fuzz_actor_animation \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -I/opt/homebrew/include -lm 2>&1
         echo ""
         echo "--- Building fuzz_combat target ---"
         $FUZZ_CLANG combat.c economy.c savegame.c game.c npc.c dialogue.c particles.c weather.c daynight.c tilemap.c actor.c fileio.c fuzz/fuzz_combat.c -o build/fuzz_combat \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -I/opt/homebrew/include -lm 2>&1
         echo ""
         echo "--- Building fuzz_dialogue_parse target ---"
         $FUZZ_CLANG dialogue.c game.c tilemap.c actor.c fileio.c fuzz/fuzz_dialogue_parse.c -o build/fuzz_dialogue_parse \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -I/opt/homebrew/include -lm 2>&1
         echo ""
         echo "--- Building fuzz_savegame_load target ---"
         $FUZZ_CLANG savegame.c fileio.c fuzz/fuzz_savegame_load.c -o build/fuzz_savegame_load \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 2>&1
         echo ""

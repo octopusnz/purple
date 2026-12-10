@@ -224,8 +224,15 @@ void MoveActorWithCornerAssist(Actor *actor, float dx, float dy, const TileMap *
 
     float centreX = actor->position.x + actor->width / 2.0f;
     float centreY = actor->position.y + actor->height / 2.0f;
-    int tx = (int)floorf(centreX / tileSize);
-    int ty = (int)floorf(centreY / tileSize);
+    // Converting a float outside int's range (or infinite, or NaN) to int
+    // is undefined, and so is stepping past INT_MIN/INT_MAX below. No map
+    // comes near a billion tiles, so a centre that far out gets no assist.
+    float tileXf = floorf(centreX / tileSize);
+    float tileYf = floorf(centreY / tileSize);
+    const float tileIndexLimit = 1.0e9f;
+    if (!(fabsf(tileXf) < tileIndexLimit && fabsf(tileYf) < tileIndexLimit)) return;
+    int tx = (int)tileXf;
+    int ty = (int)tileYf;
     int aheadX = tx + (horizontal ? (dx > 0.0f ? 1 : -1) : 0);
     int aheadY = ty + (vertical ? (dy > 0.0f ? 1 : -1) : 0);
     if (IsTileSolid(map, aheadX, aheadY)) return;

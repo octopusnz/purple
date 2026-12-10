@@ -173,6 +173,9 @@ if [ "$DEBUG_MODE" = true ]; then
     _asan_tmp=$(mktemp)
     _ubsan_tmp=$(mktemp)
     _valgrind_tmp=$(mktemp)
+    _asan_status=0
+    _ubsan_status=0
+    _valgrind_status=0
 
     {
         echo "--- Building main-asan ---"
@@ -203,9 +206,12 @@ if [ "$DEBUG_MODE" = true ]; then
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
             -fno-omit-frame-pointer -fanalyzer -std=c99 -pipe \
             -lraylib -lm -lpthread -ldl -lrt -lX11 2>&1
-    } > "$_valgrind_tmp"
+    } > "$_valgrind_tmp" || _valgrind_status=$?
 
-    wait "$_asan_pid" "$_ubsan_pid"
+    # Wait for each build on its own: "wait pid1 pid2" returns only the last
+    # one's status, which let a failed ASan build go unnoticed.
+    wait "$_asan_pid" || _asan_status=$?
+    wait "$_ubsan_pid" || _ubsan_status=$?
 
     {
         echo "=== GCC Compilation ==="
@@ -223,6 +229,22 @@ if [ "$DEBUG_MODE" = true ]; then
 
     rm -f "$_asan_tmp" "$_ubsan_tmp" "$_valgrind_tmp"
     unset _asan_tmp _ubsan_tmp _valgrind_tmp _asan_pid _ubsan_pid
+
+    # Stop here if any build failed: the checks below would otherwise run
+    # a missing binary and report it clean.
+    _build_failed=false
+    for _build in "main-asan:$_asan_status" "main-ubsan:$_ubsan_status" "main-valgrind:$_valgrind_status"; do
+        if [ "${_build#*:}" -ne 0 ]; then
+            echo "Error: GCC build of ${_build%%:*} failed (exit code ${_build#*:})" >&2
+            _build_failed=true
+        fi
+    done
+    if [ "$_build_failed" = true ]; then
+        grep -E "error:" "$GCC_LOG" | head -20 >&2 || true
+        echo "See $GCC_LOG for the full output." >&2
+        exit 1
+    fi
+    unset _asan_status _ubsan_status _valgrind_status _build _build_failed
     
     # Clean up old GCC log files (keep only 2 most recent)
     # shellcheck disable=SC2012
@@ -235,6 +257,7 @@ if [ "$DEBUG_MODE" = true ]; then
     
     echo "Compiling with Clang..."
     CLANG_LOG="logs/clang_$(date +%Y-%m-%d_%H-%M-%S).log"
+    _clang_status=0
     {
         echo "=== Clang Compilation ==="
         echo "Clang Version: $(clang --version | head -1)"
@@ -244,10 +267,17 @@ if [ "$DEBUG_MODE" = true ]; then
         clang main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c economy.c npc.c particles.c weather.c daynight.c fileio.c -o build/main-clang \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 -std=c99 -pipe \
-            -lraylib -lm -lpthread -ldl -lrt -lX11 2>&1
+            -lraylib -lm -lpthread -ldl -lrt -lX11 2>&1 || _clang_status=$?
         echo ""
         echo "Completed: $(date)"
     } > "$CLANG_LOG" 2>&1
+    if [ "$_clang_status" -ne 0 ]; then
+        echo "Error: Clang build of main-clang failed (exit code $_clang_status)" >&2
+        grep -E "error:" "$CLANG_LOG" | head -20 >&2 || true
+        echo "See $CLANG_LOG for the full output." >&2
+        exit 1
+    fi
+    unset _clang_status
     
     # Clean up old Clang log files (keep only 2 most recent)
     # shellcheck disable=SC2012
@@ -564,43 +594,43 @@ elif [ "$FUZZ_MODE" = true ]; then
         echo ""
         echo "--- Building fuzz_resource_path target ---"
         clang resource.c fuzz/fuzz_resource_path.c -o build/fuzz_resource_path \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 2>&1
         echo ""
         echo "--- Building fuzz_tilemap_parse target ---"
         clang tilemap.c fileio.c fuzz/fuzz_tilemap_parse.c -o build/fuzz_tilemap_parse \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_actor_move target ---"
         clang game.c tilemap.c actor.c fileio.c fuzz/fuzz_actor_move.c -o build/fuzz_actor_move \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_actor_animation target ---"
         clang tilemap.c actor.c fileio.c fuzz/fuzz_actor_animation.c -o build/fuzz_actor_animation \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_combat target ---"
         clang combat.c economy.c savegame.c game.c npc.c dialogue.c particles.c weather.c daynight.c tilemap.c actor.c fileio.c fuzz/fuzz_combat.c -o build/fuzz_combat \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_dialogue_parse target ---"
         clang dialogue.c game.c tilemap.c actor.c fileio.c fuzz/fuzz_dialogue_parse.c -o build/fuzz_dialogue_parse \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 -lm 2>&1
         echo ""
         echo "--- Building fuzz_savegame_load target ---"
         clang savegame.c fileio.c fuzz/fuzz_savegame_load.c -o build/fuzz_savegame_load \
-            -fsanitize=fuzzer,address,undefined \
+            -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined \
             -fsanitize-coverage=inline-8bit-counters,indirect-calls \
             -std=c99 -Wall -Wextra -g -O1 2>&1
         echo ""
