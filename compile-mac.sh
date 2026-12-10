@@ -56,6 +56,23 @@ skip_tool() {
     echo "  Skipping $1: not installed ($2)"
 }
 
+# Debug-mode reporting. Each check prints one line here as well as writing
+# its log; static analysers only report, but sanitizer or Valgrind errors
+# (or a sanitizer binary that failed to build) make the run exit non-zero.
+SOURCE_FINDING='^[A-Za-z0-9_./-]+\.[ch]:[0-9]+:[0-9]+: '
+RUNTIME_FAILURES=0
+count_lines() {  # <log> <extended regex>
+    grep -cE "$2" "$1" || true
+}
+report_runtime() {  # <label> <log> <1 if errors were found>
+    if [ "$3" -eq 1 ]; then
+        echo "  $1: ERRORS FOUND (see $2)"
+        RUNTIME_FAILURES=$((RUNTIME_FAILURES + 1))
+    else
+        echo "  $1: clean"
+    fi
+}
+
 # Warn if 'gcc' resolved to Apple clang (macOS ships /usr/bin/gcc as a clang alias)
 # Not piped: under pipefail, grep -q stopping early could fail the pipe.
 if grep -q "Apple clang" <<< "$(gcc --version 2>&1)"; then
@@ -130,6 +147,7 @@ if [ $# -gt 0 ]; then
         echo "  --leaks or leaks: Run the unit tests under this platform's leak checker"
         echo "                    (macOS: leaks; Linux: Valgrind, else LeakSanitizer)"
         echo "  --fuzz or fuzz: Build and run coverage-guided fuzz testing (60s per target, 7 min total)"
+        echo "                  (FUZZ_SECONDS=<n> sets the time per target)"
         echo "  --fuzz-long or fuzz-long: Extended fuzz testing (12 min per target, 84 min total)"
         echo "  --clean or clean: Remove all binaries and object files"
         exit 1
@@ -140,7 +158,9 @@ fi
 
 # Create directories if they don't exist
 mkdir -p build
-mkdir -p fuzz/corpus/
+# One corpus per fuzz target: a shared folder made every target load (and
+# spend time on) inputs written for the others.
+mkdir -p fuzz/corpus/{resource_path,tilemap_parse,actor_move,actor_animation,combat,dialogue_parse,savegame_load}
 mkdir -p logs
 
 # Each mode removes only the binaries it's about to rebuild, so (say) a
@@ -248,7 +268,7 @@ if [ "$DEBUG_MODE" = true ]; then
         gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c economy.c npc.c particles.c weather.c daynight.c fileio.c -o build/main-asan \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
-            -fno-omit-frame-pointer -fanalyzer -std=c99 -fsanitize=address \
+            -fno-omit-frame-pointer -std=c99 -fsanitize=address \
             -lraylib -lm \
             -framework CoreVideo -framework IOKit -framework Cocoa \
             -framework GLUT -framework OpenGL 2>&1
@@ -257,12 +277,15 @@ if [ "$DEBUG_MODE" = true ]; then
         gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c economy.c npc.c particles.c weather.c daynight.c fileio.c -o build/main-ubsan \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
             -Wsign-conversion -Wdouble-promotion -Wformat=2 \
-            -fno-omit-frame-pointer -fanalyzer -std=c99 \
+            -fno-omit-frame-pointer -std=c99 \
             -fsanitize=undefined -fno-sanitize-recover=undefined \
             -lraylib -lm \
             -framework CoreVideo -framework IOKit -framework Cocoa \
             -framework GLUT -framework OpenGL 2>&1
         echo ""
+        # -fanalyzer runs on this build only. Sanitizer instrumentation
+        # confuses it: UBSan's own NULL checks look like the code checking
+        # a pointer it already used (a false positive in ParseRow).
         echo "--- Building main-valgrind ---"
         gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c economy.c npc.c particles.c weather.c daynight.c fileio.c -o build/main-valgrind \
             -Wall -Wextra -Wpedantic -Wunused -Wshadow -Wconversion \
@@ -283,6 +306,7 @@ if [ "$DEBUG_MODE" = true ]; then
             rm "$file"
         done
     fi
+    echo "  GCC: $(count_lines "$GCC_LOG" "${SOURCE_FINDING}(warning|error):") warning(s) across the three builds (see $GCC_LOG)"
     
     echo "Compiling with Clang..."
     CLANG_LOG="logs/clang_$(date +%Y-%m-%d_%H-%M-%S).log"
@@ -301,6 +325,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo ""
         echo "Completed: $(date)"
     } > "$CLANG_LOG" 2>&1
+    echo "  Clang: $(count_lines "$CLANG_LOG" "${SOURCE_FINDING}(warning|error):") warning(s) (see $CLANG_LOG)"
     
     # Clean up old Clang log files (keep only 2 most recent)
     # shellcheck disable=SC2012
@@ -374,6 +399,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Completed: $(date)"
     } > "$CPPCHECK_LOG"
     rm "$CHECKERS_REPORT"
+    echo "  cppcheck: $(count_lines "$CPPCHECK_LOG" "${SOURCE_FINDING}(error|warning|style|performance|portability):") finding(s) (see $CPPCHECK_LOG)"
     
     # Clean up old cppcheck log files (keep only 2 most recent)
     # shellcheck disable=SC2012
@@ -402,6 +428,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo ""
         echo "Completed: $(date)"
     } > "$CLANGTIDY_LOG"
+    echo "  clang-tidy: $(count_lines "$CLANGTIDY_LOG" "${SOURCE_FINDING}(warning|error):") warning(s) (see $CLANGTIDY_LOG)"
     
     # Clean up old clang-tidy log files (keep only 2 most recent)
     # shellcheck disable=SC2012
@@ -431,6 +458,7 @@ if [ "$DEBUG_MODE" = true ]; then
         echo ""
         echo "Completed: $(date)"
     } > "$SCANBUILD_LOG"
+    echo "  scan-build: $(grep -oE "(No|[0-9]+) bugs? found" "$SCANBUILD_LOG" | tail -1 || echo "no result") (see $SCANBUILD_LOG)"
     
     # Clean up old scan-build log files (keep only 2 most recent)
     # shellcheck disable=SC2012
@@ -459,10 +487,13 @@ if [ "$DEBUG_MODE" = true ]; then
     if [ ! -x build/main-asan ]; then
         echo "Status: NOT RUN - build/main-asan failed to build (see $GCC_LOG)" >> "$ASAN_LOG"
         echo "  AddressSanitizer: NOT RUN (build failed, see $GCC_LOG)"
+        RUNTIME_FAILURES=$((RUNTIME_FAILURES + 1))
     elif grep -q "ERROR: AddressSanitizer" "$ASAN_LOG"; then
         echo "Status: MEMORY ERRORS DETECTED" >> "$ASAN_LOG"
+        report_runtime "AddressSanitizer" "$ASAN_LOG" 1
     else
         echo "Status: No memory errors detected" >> "$ASAN_LOG"
+        report_runtime "AddressSanitizer" "$ASAN_LOG" 0
     fi
     echo "Completed: $(date)" >> "$ASAN_LOG"
     
@@ -492,10 +523,13 @@ if [ "$DEBUG_MODE" = true ]; then
     if [ ! -x build/main-ubsan ]; then
         echo "Status: NOT RUN - build/main-ubsan failed to build (see $GCC_LOG)" >> "$UBSAN_LOG"
         echo "  UBSan: NOT RUN (build failed, see $GCC_LOG)"
+        RUNTIME_FAILURES=$((RUNTIME_FAILURES + 1))
     elif grep -q "runtime error:" "$UBSAN_LOG"; then
         echo "Status: UNDEFINED BEHAVIOR DETECTED" >> "$UBSAN_LOG"
+        report_runtime "UBSan" "$UBSAN_LOG" 1
     else
         echo "Status: No undefined behavior detected" >> "$UBSAN_LOG"
+        report_runtime "UBSan" "$UBSAN_LOG" 0
     fi
     echo "Completed: $(date)" >> "$UBSAN_LOG"
 
@@ -520,7 +554,13 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Valgrind Version: $(valgrind --version)"
         echo "Started: $(date)"
         echo ""
-        $TIMEOUT_CMD 5 valgrind --leak-check=full -s --suppressions=valgrind.supp ./build/main-valgrind 2>&1 || true
+        # Same policy as compile.sh: long enough to reach the game loop,
+        # and only definite/indirect leaks count (a killed process leaves
+        # the GPU driver's memory "possibly lost").
+        $TIMEOUT_CMD 30 valgrind --leak-check=full -s \
+            --show-leak-kinds=definite,indirect \
+            --errors-for-leak-kinds=definite,indirect \
+            --suppressions=valgrind.supp ./build/main-valgrind 2>&1 || true
         echo ""
         echo "=== Analysis Complete ==="
     } > "$VALGRIND_LOG" 2>&1
@@ -528,8 +568,13 @@ if [ "$DEBUG_MODE" = true ]; then
     # Add status summary
     if grep -q "ERROR SUMMARY: [1-9]" "$VALGRIND_LOG"; then
         echo "Status: MEMORY ERRORS DETECTED" >> "$VALGRIND_LOG"
+        report_runtime "Valgrind" "$VALGRIND_LOG" 1
+    elif ! grep -q "ERROR SUMMARY:" "$VALGRIND_LOG"; then
+        echo "Status: NO RESULT - Valgrind produced no error summary" >> "$VALGRIND_LOG"
+        report_runtime "Valgrind (no error summary)" "$VALGRIND_LOG" 1
     else
         echo "Status: No critical memory errors detected" >> "$VALGRIND_LOG"
+        report_runtime "Valgrind" "$VALGRIND_LOG" 0
     fi
     echo "Completed: $(date)" >> "$VALGRIND_LOG"
     
@@ -548,6 +593,10 @@ if [ "$DEBUG_MODE" = true ]; then
     TOTAL_ELAPSED=$(format_elapsed_time "$TOTAL_ELAPSED_MS")
     echo ""
     echo "Total debug execution time: ${TOTAL_ELAPSED}"
+    if [ "$RUNTIME_FAILURES" -gt 0 ]; then
+        echo "Runtime checks failed or found errors: $RUNTIME_FAILURES (see the logs above)"
+        exit 1
+    fi
 
 elif [ "$TEST_MODE" = true ]; then
     echo ""
@@ -643,8 +692,12 @@ elif [ "$FUZZ_MODE" = true ]; then
         FUZZ_TIMEOUT=720
         FUZZ_DESC="12 minutes"
     else
-        FUZZ_TIMEOUT=60
-        FUZZ_DESC="60 seconds"
+        # FUZZ_SECONDS shortens (or lengthens) the quick run, e.g. for CI.
+        FUZZ_TIMEOUT="${FUZZ_SECONDS:-60}"
+        case "$FUZZ_TIMEOUT" in
+            ''|*[!0-9]*|0) echo "Error: FUZZ_SECONDS must be a positive whole number" >&2; exit 1 ;;
+        esac
+        FUZZ_DESC="$FUZZ_TIMEOUT seconds"
     fi
 
     # Start the live progress indicator (writes to /dev/tty, not the log)
@@ -703,60 +756,60 @@ elif [ "$FUZZ_MODE" = true ]; then
         echo "Corpus count: $INITIAL_CORPUS_COUNT"
         echo ""
         echo "--- Running resource path fuzzer ($FUZZ_DESC) ---"
-        $TIMEOUT_CMD $FUZZ_TIMEOUT ./build/fuzz_resource_path \
+        $TIMEOUT_CMD "$FUZZ_TIMEOUT" ./build/fuzz_resource_path \
             -max_len=512 \
             -artifact_prefix=build/fuzz_artifacts/resource_ \
             -use_value_profile=1 \
             -timeout=2 \
-            fuzz/corpus/ 2>&1 || true
+            fuzz/corpus/resource_path/ 2>&1 || true
         echo ""
         echo "--- Running tilemap parse fuzzer ($FUZZ_DESC) ---"
-        $TIMEOUT_CMD $FUZZ_TIMEOUT ./build/fuzz_tilemap_parse \
+        $TIMEOUT_CMD "$FUZZ_TIMEOUT" ./build/fuzz_tilemap_parse \
             -max_len=2048 \
             -artifact_prefix=build/fuzz_artifacts/tilemap_ \
             -use_value_profile=1 \
             -timeout=2 \
-            fuzz/corpus/ 2>&1 || true
+            fuzz/corpus/tilemap_parse/ 2>&1 || true
         echo ""
         echo "--- Running actor move fuzzer ($FUZZ_DESC) ---"
-        $TIMEOUT_CMD $FUZZ_TIMEOUT ./build/fuzz_actor_move \
+        $TIMEOUT_CMD "$FUZZ_TIMEOUT" ./build/fuzz_actor_move \
             -max_len=32 \
             -artifact_prefix=build/fuzz_artifacts/actor_ \
             -use_value_profile=1 \
             -timeout=2 \
-            fuzz/corpus/ 2>&1 || true
+            fuzz/corpus/actor_move/ 2>&1 || true
         echo ""
         echo "--- Running actor animation fuzzer ($FUZZ_DESC) ---"
-        $TIMEOUT_CMD $FUZZ_TIMEOUT ./build/fuzz_actor_animation \
+        $TIMEOUT_CMD "$FUZZ_TIMEOUT" ./build/fuzz_actor_animation \
             -max_len=64 \
             -artifact_prefix=build/fuzz_artifacts/actor_anim_ \
             -use_value_profile=1 \
             -timeout=2 \
-            fuzz/corpus/ 2>&1 || true
+            fuzz/corpus/actor_animation/ 2>&1 || true
         echo ""
         echo "--- Running combat fuzzer ($FUZZ_DESC) ---"
-        $TIMEOUT_CMD $FUZZ_TIMEOUT ./build/fuzz_combat \
+        $TIMEOUT_CMD "$FUZZ_TIMEOUT" ./build/fuzz_combat \
             -max_len=2048 \
             -artifact_prefix=build/fuzz_artifacts/combat_ \
             -use_value_profile=1 \
             -timeout=2 \
-            fuzz/corpus/ 2>&1 || true
+            fuzz/corpus/combat/ 2>&1 || true
         echo ""
         echo "--- Running dialogue parse fuzzer ($FUZZ_DESC) ---"
-        $TIMEOUT_CMD $FUZZ_TIMEOUT ./build/fuzz_dialogue_parse \
+        $TIMEOUT_CMD "$FUZZ_TIMEOUT" ./build/fuzz_dialogue_parse \
             -max_len=1024 \
             -artifact_prefix=build/fuzz_artifacts/dialogue_ \
             -use_value_profile=1 \
             -timeout=2 \
-            fuzz/corpus/ 2>&1 || true
+            fuzz/corpus/dialogue_parse/ 2>&1 || true
         echo ""
         echo "--- Running savegame load fuzzer ($FUZZ_DESC) ---"
-        $TIMEOUT_CMD $FUZZ_TIMEOUT ./build/fuzz_savegame_load \
+        $TIMEOUT_CMD "$FUZZ_TIMEOUT" ./build/fuzz_savegame_load \
             -max_len=2048 \
             -artifact_prefix=build/fuzz_artifacts/savegame_ \
             -use_value_profile=1 \
             -timeout=5 \
-            fuzz/corpus/ 2>&1 || true
+            fuzz/corpus/savegame_load/ 2>&1 || true
         echo ""
         # Count final corpus files and display statistics
         FINAL_CORPUS_COUNT=$(find fuzz/corpus -type f 2>/dev/null | wc -l)

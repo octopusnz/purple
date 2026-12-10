@@ -6,7 +6,7 @@
     See LICENSE.txt for 3rd party library and other resource licenses.
     File: fuzz_tilemap_parse.c
     Description: Coverage-guided fuzz testing for LoadTileMap file parsing
-    and the IsTileSolid / BoxCollidesTileMap / FindWarpAt / FindNpcAt /
+    and the IsTileSolid / BoxCollidesTileMap / FindWarpAt /
     FindItemAt queries.
 
     Exercises the line-based tile map parser in tilemap.c with arbitrary
@@ -28,7 +28,7 @@
       1. map.width and map.height are within [0, TILEMAP_MAX_*]
       2. On failure (return 0), map.width == 0 && map.height == 0
       3. Every collision cell within bounds is 0 or 1
-      4. IsTileSolid / BoxCollidesTileMap / FindWarpAt / FindNpcAt /
+      4. IsTileSolid / BoxCollidesTileMap / FindWarpAt /
          FindItemAt never crash or invoke undefined behaviour for
          adversarial coordinates/boxes, including values derived from the
          fuzzer input and fixed NaN/Inf/huge/negative cases
@@ -66,7 +66,7 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
     return 0;
 }
 
-// Probe IsTileSolid/BoxCollidesTileMap/FindWarpAt/FindNpcAt/FindItemAt with
+// Probe IsTileSolid/BoxCollidesTileMap/FindWarpAt/FindItemAt with
 // a coordinate/box pair; must never crash or trap regardless of map state
 // or input values.
 static void ProbeCollision(const TileMap *map, int tx, int ty, Rectangle box, float tileSize)
@@ -74,7 +74,6 @@ static void ProbeCollision(const TileMap *map, int tx, int ty, Rectangle box, fl
     (void)IsTileSolid(map, tx, ty);
     (void)BoxCollidesTileMap(map, box, tileSize);
     (void)FindWarpAt(map, tx, ty);
-    (void)FindNpcAt(map, tx, ty);
     (void)FindItemAt(map, tx, ty);
 }
 

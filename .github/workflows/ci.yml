@@ -43,7 +43,7 @@ jobs:
         run: python3 -m py_compile tools/mapgen/*.py
 
   linux:
-    name: Linux (build, tests, leaks)
+    name: Linux (build, tests, leaks, fuzz)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -66,12 +66,21 @@ jobs:
         env:
           LEAKCHECK_TOOL: lsan
 
+      # A short pass over every fuzz target: enough to catch a regression
+      # that crashes, leaks or hits undefined behaviour on known inputs.
+      - name: Fuzz (20s per target)
+        run: ./compile.sh --fuzz
+        env:
+          FUZZ_SECONDS: "20"
+
       - name: Upload logs
         if: failure()
         uses: actions/upload-artifact@v7
         with:
           name: linux-logs
-          path: logs/
+          path: |
+            logs/
+            build/fuzz_artifacts/
           if-no-files-found: ignore
 
   macos:

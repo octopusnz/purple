@@ -718,30 +718,6 @@ void test_LoadTileMap_RejectsNpcTileOutOfBounds(void) {
     TEST_ASSERT_EQUAL_INT(0, LoadTileMap(&map, path));
 }
 
-void test_FindNpcAt_FindsExactMatch(void) {
-    const char *path = WriteTempMapFile(
-        "WIDTH 5\nHEIGHT 5\nTILES\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
-        "COLLISION\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
-        "WARPS\n0\nNPCS\n1\n3,1,dialogue/npc1.txt\nITEMS\n0\n");
-    TEST_ASSERT_NOT_NULL(path);
-    TileMap map;
-    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, path));
-
-    const Npc *npc = FindNpcAt(&map, 3, 1);
-    TEST_ASSERT_NOT_NULL(npc);
-    TEST_ASSERT_EQUAL_STRING("dialogue/npc1.txt", npc->dialogueFile);
-}
-
-void test_FindNpcAt_ReturnsNullForNoMatch(void) {
-    TileMap map;
-    TEST_ASSERT_EQUAL_INT(1, LoadTileMap(&map, TestRoomMapPath()));  // 0 NPCs
-    TEST_ASSERT_NULL(FindNpcAt(&map, 0, 0));
-}
-
-void test_FindNpcAt_NullMapReturnsNull(void) {
-    TEST_ASSERT_NULL(FindNpcAt(NULL, 0, 0));
-}
-
 void test_LoadTileMap_ParsesValidItems(void) {
     const char *path = WriteTempMapFile(
         "WIDTH 5\nHEIGHT 5\nTILES\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n0,0,0,0,0\n"
@@ -839,65 +815,55 @@ static const char* WriteTempDialogueFile(const char *content) {
     return path;
 }
 
-void test_LoadDialogue_NullDialogueDoesNotCrash(void) {
-    int result = LoadDialogue(NULL, "resources/dialogue/mayor.txt");
-    TEST_ASSERT_EQUAL_INT(0, result);
+// Load a script with LoadDialogueSet and copy out its first conversation
+// (zeroed when the script is rejected), for the tests of the block format.
+static int LoadFirstConversation(Dialogue *out, const char *path) {
+    static DialogueSet set;
+    int ok = LoadDialogueSet(&set, path);
+    *out = set.conversations[0];
+    return ok;
 }
 
-void test_LoadDialogue_NullPathReturnsEmpty(void) {
-    Dialogue dialogue;
-    int result = LoadDialogue(&dialogue, NULL);
-    TEST_ASSERT_EQUAL_INT(0, result);
-    TEST_ASSERT_EQUAL_INT(0, dialogue.lineCount);
-}
-
-void test_LoadDialogue_NonexistentFile(void) {
-    Dialogue dialogue;
-    int result = LoadDialogue(&dialogue, "/nonexistent/path/does_not_exist.txt");
-    TEST_ASSERT_EQUAL_INT(0, result);
-    TEST_ASSERT_EQUAL_INT(0, dialogue.lineCount);
-}
-
-void test_LoadDialogue_ParsesValidScript(void) {
+void test_LoadDialogueSet_ParsesValidScript(void) {
     const char *path = WriteTempDialogueFile("LINES\n2\nHello there!\nGoodbye now.\n");
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(1, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(1, LoadFirstConversation(&dialogue, path));
     TEST_ASSERT_EQUAL_INT(2, dialogue.lineCount);
     TEST_ASSERT_EQUAL_STRING("Hello there!", dialogue.lines[0]);
     TEST_ASSERT_EQUAL_STRING("Goodbye now.", dialogue.lines[1]);
 }
 
-void test_LoadDialogue_RejectsMissingLinesMarker(void) {
+void test_LoadDialogueSet_RejectsMissingLinesMarker(void) {
     const char *path = WriteTempDialogueFile("NOTLINES\n1\nHi\n");
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, LoadFirstConversation(&dialogue, path));
     TEST_ASSERT_EQUAL_INT(0, dialogue.lineCount);
 }
 
-void test_LoadDialogue_RejectsNegativeCount(void) {
+void test_LoadDialogueSet_RejectsNegativeCount(void) {
     const char *path = WriteTempDialogueFile("LINES\n-1\n");
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, LoadFirstConversation(&dialogue, path));
 }
 
-void test_LoadDialogue_RejectsCountOverMax(void) {
+void test_LoadDialogueSet_RejectsCountOverMax(void) {
     const char *path = WriteTempDialogueFile("LINES\n17\n");
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, LoadFirstConversation(&dialogue, path));
 }
 
-void test_LoadDialogue_RejectsTruncatedFile(void) {
+void test_LoadDialogueSet_RejectsTruncatedFile(void) {
     const char *path = WriteTempDialogueFile("LINES\n3\nOnly one line\n");
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, LoadFirstConversation(&dialogue, path));
 }
 
-void test_LoadDialogue_RejectsOversizedLine(void) {
+void test_LoadDialogueSet_RejectsOversizedLine(void) {
     char content[400] = "LINES\n1\n";
     size_t prefixLen = strlen(content);
     memset(content + prefixLen, 'A', sizeof(content) - prefixLen - 2);
@@ -906,14 +872,14 @@ void test_LoadDialogue_RejectsOversizedLine(void) {
     const char *path = WriteTempDialogueFile(content);
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, LoadFirstConversation(&dialogue, path));
 }
 
-void test_LoadDialogue_ZeroLinesIsValid(void) {
+void test_LoadDialogueSet_ZeroLinesIsValid(void) {
     const char *path = WriteTempDialogueFile("LINES\n0\n");
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(1, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(1, LoadFirstConversation(&dialogue, path));
     TEST_ASSERT_EQUAL_INT(0, dialogue.lineCount);
 }
 
@@ -1512,15 +1478,6 @@ void test_FindWarpAt_FindsLaterEntryAndMissesSameColumn(void) {
     TEST_ASSERT_NULL(FindWarpAt(&map, 1, 3));  // x matches both, y matches neither
 }
 
-void test_FindNpcAt_FindsLaterEntryAndMissesSameColumn(void) {
-    TileMap map;
-    TEST_ASSERT_TRUE(LoadMultiEntryMap(&map));
-    const Npc *npc = FindNpcAt(&map, 2, 3);
-    TEST_ASSERT_NOT_NULL(npc);
-    TEST_ASSERT_EQUAL_STRING("dialogue/b.txt", npc->dialogueFile);
-    TEST_ASSERT_NULL(FindNpcAt(&map, 2, 2));
-}
-
 void test_FindItemAt_FindsLaterEntryAndMissesSameColumn(void) {
     TileMap map;
     TEST_ASSERT_TRUE(LoadMultiEntryMap(&map));
@@ -1532,30 +1489,30 @@ void test_FindItemAt_FindsLaterEntryAndMissesSameColumn(void) {
 
 // ---- Dialogue ----
 
-void test_LoadDialogue_AcceptsCrlfLineEndings(void) {
+void test_LoadDialogueSet_AcceptsCrlfLineEndings(void) {
     const char *path = WriteTempDialogueFile("LINES\r\n2\r\nHello\r\nBye\r\n");
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(1, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(1, LoadFirstConversation(&dialogue, path));
     TEST_ASSERT_EQUAL_STRING("Hello", dialogue.lines[0]);
     TEST_ASSERT_EQUAL_STRING("Bye", dialogue.lines[1]);
 }
 
-void test_LoadDialogue_RejectsMissingCountLine(void) {
+void test_LoadDialogueSet_RejectsMissingCountLine(void) {
     const char *path = WriteTempDialogueFile("LINES\n");
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, LoadFirstConversation(&dialogue, path));
 }
 
-void test_LoadDialogue_RejectsNonNumericCount(void) {
+void test_LoadDialogueSet_RejectsNonNumericCount(void) {
     const char *path = WriteTempDialogueFile("LINES\nthree\nA\nB\nC\n");
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, LoadFirstConversation(&dialogue, path));
 }
 
-void test_LoadDialogue_AcceptsLineOneBelowMaxLength(void) {
+void test_LoadDialogueSet_AcceptsLineOneBelowMaxLength(void) {
     char content[DIALOGUE_MAX_LINE_LEN + 16] = "LINES\n1\n";
     size_t prefixLen = strlen(content);
     memset(content + prefixLen, 'B', DIALOGUE_MAX_LINE_LEN - 1);
@@ -1564,11 +1521,11 @@ void test_LoadDialogue_AcceptsLineOneBelowMaxLength(void) {
     const char *path = WriteTempDialogueFile(content);
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(1, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(1, LoadFirstConversation(&dialogue, path));
     TEST_ASSERT_EQUAL_size_t(DIALOGUE_MAX_LINE_LEN - 1, strlen(dialogue.lines[0]));
 }
 
-void test_LoadDialogue_RejectsLineExactlyAtMaxLength(void) {
+void test_LoadDialogueSet_RejectsLineExactlyAtMaxLength(void) {
     char content[DIALOGUE_MAX_LINE_LEN + 16] = "LINES\n1\n";
     size_t prefixLen = strlen(content);
     memset(content + prefixLen, 'B', DIALOGUE_MAX_LINE_LEN);
@@ -1577,7 +1534,7 @@ void test_LoadDialogue_RejectsLineExactlyAtMaxLength(void) {
     const char *path = WriteTempDialogueFile(content);
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, LoadFirstConversation(&dialogue, path));
     TEST_ASSERT_EQUAL_INT(0, dialogue.lineCount);
 }
 
@@ -2191,14 +2148,14 @@ void test_LoadTileMap_RejectsSemicolonInSavedStrings(void) {
     TEST_ASSERT_FALSE(LoadMapText(MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n1\n0,0,1,Key;2\n"));
 }
 
-void test_LoadDialogue_RejectsCountTrailingGarbage(void) {
+void test_LoadDialogueSet_RejectsCountTrailingGarbage(void) {
     const char *path = WriteTempDialogueFile("LINES\n2x\nA\nB\n");
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, LoadFirstConversation(&dialogue, path));
 }
 
-void test_LoadDialogue_RejectsLineLongerThanReadBuffer(void) {
+void test_LoadDialogueSet_RejectsLineLongerThanReadBuffer(void) {
     char content[1200] = "LINES\n2\n";
     size_t prefixLen = strlen(content);
     memset(content + prefixLen, 'C', 700);
@@ -2206,7 +2163,7 @@ void test_LoadDialogue_RejectsLineLongerThanReadBuffer(void) {
     const char *path = WriteTempDialogueFile(content);
     TEST_ASSERT_NOT_NULL(path);
     Dialogue dialogue;
-    TEST_ASSERT_EQUAL_INT(0, LoadDialogue(&dialogue, path));
+    TEST_ASSERT_EQUAL_INT(0, LoadFirstConversation(&dialogue, path));
     TEST_ASSERT_EQUAL_INT(0, dialogue.lineCount);
 }
 
@@ -2662,6 +2619,15 @@ void test_ShippedMaps_EveryShopkeeperRunsARealShop(void) {
     for (int k = 0; k < 3; ++k) TEST_ASSERT_TRUE_MESSAGE(found[k], shops[k]);
 }
 
+// True if the map places an NPC at tile (tx,ty). NPCs start on their
+// tile and wander from there; these checks are about where they start.
+static int NpcSpawnsAt(const TileMap *map, int tx, int ty) {
+    for (int i = 0; i < map->npcCount; ++i) {
+        if (map->npcs[i].tileX == tx && map->npcs[i].tileY == ty) return 1;
+    }
+    return 0;
+}
+
 void test_ShippedMaps_EveryNpcHasDialogueAndRoomToTalk(void) {
     static TileMap map;
     for (size_t m = 0; m < SHIPPED_MAP_COUNT; ++m) {
@@ -2682,7 +2648,7 @@ void test_ShippedMaps_EveryNpcHasDialogueAndRoomToTalk(void) {
                 int dx, dy;
                 FacingTileOffset(dirs[d], &dx, &dy);
                 int tx = npc->tileX + dx, ty = npc->tileY + dy;
-                if (!IsTileSolid(&map, tx, ty) && !FindNpcAt(&map, tx, ty)) reachable = 1;
+                if (!IsTileSolid(&map, tx, ty) && !NpcSpawnsAt(&map, tx, ty)) reachable = 1;
             }
             TEST_ASSERT_TRUE_MESSAGE(reachable, npc->dialogueFile);
         }
@@ -2704,7 +2670,7 @@ void test_ShippedMaps_WarpsLandSafelyAndLeadBack(void) {
                                      warp->destMap);
             TEST_ASSERT_NULL_MESSAGE(FindWarpAt(&dest, warp->destTileX, warp->destTileY),
                                      warp->destMap);
-            TEST_ASSERT_NULL_MESSAGE(FindNpcAt(&dest, warp->destTileX, warp->destTileY),
+            TEST_ASSERT_FALSE_MESSAGE(NpcSpawnsAt(&dest, warp->destTileX, warp->destTileY),
                                      warp->destMap);
             int leadsBack = 0;
             for (int j = 0; j < dest.warpCount; ++j) {
@@ -2869,8 +2835,6 @@ void test_LoadChatter_ReadsEachMood(void) {
     TEST_ASSERT_TRUE(LoadDialogueSet(&set, path));
     TEST_ASSERT_EQUAL_INT(2, set.conversationCount);
     TEST_ASSERT_EQUAL_STRING("Again?", set.conversations[1].lines[0]);
-    Dialogue first;
-    TEST_ASSERT_TRUE(LoadDialogue(&first, path));
     // No chatter at all is fine too.
     path = WriteTempDialogueFile("LINES\n1\nHello.\n");
     TEST_ASSERT_TRUE(LoadChatter(&chatter, path));
@@ -2938,12 +2902,6 @@ void test_LoadDialogueSet_ReadsEveryConversation(void) {
     TEST_ASSERT_EQUAL_STRING("Back again?", set.conversations[1].lines[0]);
     TEST_ASSERT_EQUAL_INT(3, set.conversations[2].lineCount);
     TEST_ASSERT_EQUAL_STRING("C", set.conversations[2].lines[2]);
-
-    // LoadDialogue still reads just the first.
-    Dialogue first;
-    TEST_ASSERT_EQUAL_INT(1, LoadDialogue(&first, path));
-    TEST_ASSERT_EQUAL_INT(2, first.lineCount);
-    TEST_ASSERT_EQUAL_STRING("Hello.", first.lines[0]);
 }
 
 void test_LoadDialogueSet_OneBlockIsOneConversation(void) {
@@ -4992,9 +4950,7 @@ int main(void) {
     // Critical null pointer tests first (fail fast)
     RUN_TEST(test_MoveActor_NullActorDoesNotCrash);
     RUN_TEST(test_FindWarpAt_NullMapReturnsNull);
-    RUN_TEST(test_FindNpcAt_NullMapReturnsNull);
     RUN_TEST(test_FindItemAt_NullMapReturnsNull);
-    RUN_TEST(test_LoadDialogue_NullDialogueDoesNotCrash);
     RUN_TEST(test_LoadSaveGame_NullDoesNotCrash);
     RUN_TEST(test_SaveSaveGame_NullDoesNotCrash);
     RUN_TEST(test_SaveGameHasItem_NullSaveReturnsFalse);
@@ -5062,8 +5018,6 @@ int main(void) {
     RUN_TEST(test_LoadTileMap_RejectsNpcCountOverMax);
     RUN_TEST(test_LoadTileMap_RejectsMalformedNpcLine);
     RUN_TEST(test_LoadTileMap_RejectsNpcTileOutOfBounds);
-    RUN_TEST(test_FindNpcAt_FindsExactMatch);
-    RUN_TEST(test_FindNpcAt_ReturnsNullForNoMatch);
     RUN_TEST(test_LoadTileMap_ParsesValidItems);
     RUN_TEST(test_LoadTileMap_RejectsMissingItemsMarker);
     RUN_TEST(test_LoadTileMap_RejectsNegativeItemCount);
@@ -5074,16 +5028,13 @@ int main(void) {
     RUN_TEST(test_FindItemAt_ReturnsNullForNoMatch);
 
     // Dialogue tests
-    RUN_TEST(test_LoadDialogue_NullDialogueDoesNotCrash);
-    RUN_TEST(test_LoadDialogue_NullPathReturnsEmpty);
-    RUN_TEST(test_LoadDialogue_NonexistentFile);
-    RUN_TEST(test_LoadDialogue_ParsesValidScript);
-    RUN_TEST(test_LoadDialogue_RejectsMissingLinesMarker);
-    RUN_TEST(test_LoadDialogue_RejectsNegativeCount);
-    RUN_TEST(test_LoadDialogue_RejectsCountOverMax);
-    RUN_TEST(test_LoadDialogue_RejectsTruncatedFile);
-    RUN_TEST(test_LoadDialogue_RejectsOversizedLine);
-    RUN_TEST(test_LoadDialogue_ZeroLinesIsValid);
+    RUN_TEST(test_LoadDialogueSet_ParsesValidScript);
+    RUN_TEST(test_LoadDialogueSet_RejectsMissingLinesMarker);
+    RUN_TEST(test_LoadDialogueSet_RejectsNegativeCount);
+    RUN_TEST(test_LoadDialogueSet_RejectsCountOverMax);
+    RUN_TEST(test_LoadDialogueSet_RejectsTruncatedFile);
+    RUN_TEST(test_LoadDialogueSet_RejectsOversizedLine);
+    RUN_TEST(test_LoadDialogueSet_ZeroLinesIsValid);
 
     // SaveGame tests
     RUN_TEST(test_LoadSaveGame_NoFileReturnsEmpty);
@@ -5126,13 +5077,12 @@ int main(void) {
     RUN_TEST(test_LoadTileMap_RejectsNegativeItemFields);
     RUN_TEST(test_LoadTileMap_RejectsItemTileYOutOfBounds);
     RUN_TEST(test_FindWarpAt_FindsLaterEntryAndMissesSameColumn);
-    RUN_TEST(test_FindNpcAt_FindsLaterEntryAndMissesSameColumn);
     RUN_TEST(test_FindItemAt_FindsLaterEntryAndMissesSameColumn);
-    RUN_TEST(test_LoadDialogue_AcceptsCrlfLineEndings);
-    RUN_TEST(test_LoadDialogue_RejectsMissingCountLine);
-    RUN_TEST(test_LoadDialogue_RejectsNonNumericCount);
-    RUN_TEST(test_LoadDialogue_AcceptsLineOneBelowMaxLength);
-    RUN_TEST(test_LoadDialogue_RejectsLineExactlyAtMaxLength);
+    RUN_TEST(test_LoadDialogueSet_AcceptsCrlfLineEndings);
+    RUN_TEST(test_LoadDialogueSet_RejectsMissingCountLine);
+    RUN_TEST(test_LoadDialogueSet_RejectsNonNumericCount);
+    RUN_TEST(test_LoadDialogueSet_AcceptsLineOneBelowMaxLength);
+    RUN_TEST(test_LoadDialogueSet_RejectsLineExactlyAtMaxLength);
     RUN_TEST(test_UpdateActorAnimation_PreExistingNonFiniteTimerSelfHeals);
     RUN_TEST(test_LoadSaveGame_EmptyFileMeansNoSave);
     RUN_TEST(test_LoadSaveGame_RejectsNegativeSpawn);
@@ -5184,8 +5134,8 @@ int main(void) {
     RUN_TEST(test_LoadTileMap_ItemNameLengthLimitIsExact);
     RUN_TEST(test_LoadTileMap_RejectsOversizedPaths);
     RUN_TEST(test_LoadTileMap_RejectsSemicolonInSavedStrings);
-    RUN_TEST(test_LoadDialogue_RejectsCountTrailingGarbage);
-    RUN_TEST(test_LoadDialogue_RejectsLineLongerThanReadBuffer);
+    RUN_TEST(test_LoadDialogueSet_RejectsCountTrailingGarbage);
+    RUN_TEST(test_LoadDialogueSet_RejectsLineLongerThanReadBuffer);
     RUN_TEST(test_LoadSaveGame_RejectsMalformedFirstLineFields);
     RUN_TEST(test_LoadSaveGame_RejectsOversizedMapPath);
     RUN_TEST(test_LoadSaveGame_SkipsOversizedOrExtraFieldItems);

@@ -18,11 +18,6 @@
 // ReadLine as READLINE_TOO_LONG and rejected there.
 #define DIALOGUE_LINE_BUFFER 512
 
-static void ClearDialogue(Dialogue *dialogue)
-{
-    memset(dialogue, 0, sizeof(*dialogue));
-}
-
 // Read one conversation's count and lines into *out (the "LINES" marker
 // already consumed). Returns 1 on success; on failure *out may be
 // partly written, and the caller clears it.
@@ -48,23 +43,6 @@ static int ReadConversation(FILE *fp, char *line, size_t size, Dialogue *out)
     }
     out->lineCount = lineCount;
     return 1;
-}
-
-int LoadDialogue(Dialogue *dialogue, const char *path)
-{
-    if (!dialogue) return 0;
-    ClearDialogue(dialogue);
-    if (!path) return 0;
-
-    FILE *fp = fopen(path, "r");
-    if (!fp) return 0;
-
-    char line[DIALOGUE_LINE_BUFFER];
-    int ok = ReadMarker(fp, line, sizeof(line), "LINES") &&
-             ReadConversation(fp, line, sizeof(line), dialogue);
-    fclose(fp);
-    if (!ok) ClearDialogue(dialogue);
-    return ok;
 }
 
 // Read one chatter block's count and lines into *out at mood (the marker

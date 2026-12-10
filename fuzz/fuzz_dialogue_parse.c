@@ -5,8 +5,8 @@
     SPDX-License-Identifier: MIT
     See LICENSE.txt for 3rd party library and other resource licenses.
     File: fuzz_dialogue_parse.c
-    Description: Coverage-guided fuzz testing for LoadDialogue and
-                 LoadDialogueSet file parsing, and NextConversation
+    Description: Coverage-guided fuzz testing for LoadDialogueSet and
+                 LoadChatter file parsing, and NextConversation
 
     Exercises the line-based dialogue script parser in dialogue.c with
     arbitrary byte sequences:
@@ -17,18 +17,15 @@
       - Malformed CHATTER / CHATTER NIGHT / CHATTER RAIN blocks
       - Binary content and embedded null bytes
 
-    Invariants asserted after each LoadDialogue call:
-      1. dialogue.lineCount is within [0, DIALOGUE_MAX_LINES]
-      2. On failure (return 0), dialogue.lineCount == 0
-      3. Every line within lineCount is a null-terminated string strictly
+    Invariants asserted after each LoadDialogueSet call:
+      1. conversationCount is within [0, DIALOGUE_MAX_CONVERSATIONS]
+      2. On failure (return 0), the whole set is zeroed: conversationCount
+         is 0 and so is the first conversation's lineCount
+      3. Every conversation's lineCount is within [0, DIALOGUE_MAX_LINES]
+         and every line within it is a null-terminated string strictly
          shorter than DIALOGUE_MAX_LINE_LEN
-
-    And after each LoadDialogueSet call on the same bytes:
-      4. conversationCount is within [0, DIALOGUE_MAX_CONVERSATIONS], and
-         0 on failure
-      5. On success, conversations[0] matches what LoadDialogue read, every
-         later conversation has at least one line, and every line is a
-         bounded, null-terminated string
+      4. Only the first conversation may be empty
+      5. Calls with a NULL set or path fail without crashing
       6. Talking repeatedly (NextConversation) always picks a conversation
          that exists, the first talk picks the first, and no talk repeats
          the one before it (when there's more than one)
@@ -66,39 +63,27 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     fwrite(data, 1, size, fp);
     fclose(fp);
 
-    Dialogue dialogue;
-    int ok = LoadDialogue(&dialogue, s_path);
-
-    /* ----- Invariant 1: lineCount must be within the fixed capacity ----- */
-    if (dialogue.lineCount < 0 || dialogue.lineCount > DIALOGUE_MAX_LINES) {
-        __builtin_trap();
-    }
-
-    /* ----- Invariant 2: failure implies an empty, zeroed dialogue ----- */
-    if (!ok && dialogue.lineCount != 0) __builtin_trap();
-
-    /* ----- Invariant 3: every line is a bounded, null-terminated string ----- */
-    for (int i = 0; i < dialogue.lineCount; ++i) {
-        if (strlen(dialogue.lines[i]) >= DIALOGUE_MAX_LINE_LEN) __builtin_trap();
-    }
-
-    /* ----- Invariants 4-5: the whole script ----- */
     static DialogueSet set;
     int setOk = LoadDialogueSet(&set, s_path);
+
+    /* ----- Invariant 1: the count is within the fixed capacity ----- */
     if (set.conversationCount < 0 || set.conversationCount > DIALOGUE_MAX_CONVERSATIONS) {
         __builtin_trap();
     }
-    if (!setOk && set.conversationCount != 0) __builtin_trap();
+
+    /* ----- Invariant 2: failure zeroes the set ----- */
+    if (!setOk && (set.conversationCount != 0 || set.conversations[0].lineCount != 0)) {
+        __builtin_trap();
+    }
+
     if (setOk) {
-        /* A valid script's first block is valid on its own. */
-        if (!ok || set.conversations[0].lineCount != dialogue.lineCount) __builtin_trap();
+        /* ----- Invariants 3-4: every conversation is bounded ----- */
         for (int c = 0; c < set.conversationCount; ++c) {
             const Dialogue *conv = &set.conversations[c];
             if (conv->lineCount < 0 || conv->lineCount > DIALOGUE_MAX_LINES) __builtin_trap();
             if (c > 0 && conv->lineCount == 0) __builtin_trap();
             for (int i = 0; i < conv->lineCount; ++i) {
                 if (strlen(conv->lines[i]) >= DIALOGUE_MAX_LINE_LEN) __builtin_trap();
-                if (c == 0 && strcmp(conv->lines[i], dialogue.lines[i]) != 0) __builtin_trap();
             }
         }
 
@@ -144,12 +129,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     (void)LoadChatter(NULL, s_path);
     (void)LoadChatter(&chatter, NULL);
 
-    /* NULL/empty-path safety, mirroring LoadTileMap's contract. */
-    Dialogue d2;
-    (void)LoadDialogue(NULL, s_path);
-    (void)LoadDialogue(&d2, NULL);
-    (void)LoadDialogueSet(NULL, s_path);
-    (void)LoadDialogueSet(&set, NULL);
+    /* ----- Invariant 5: NULL safety, mirroring LoadTileMap's contract ----- */
+    if (LoadDialogueSet(NULL, s_path) != 0) __builtin_trap();
+    if (LoadDialogueSet(&set, NULL) != 0 || set.conversationCount != 0) __builtin_trap();
 
     return 0;
 }

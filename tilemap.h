@@ -125,11 +125,6 @@ int BoxCollidesTileMap(const TileMap *map, Rectangle box, float tileSize);
 // A NULL map returns NULL.
 const Warp* FindWarpAt(const TileMap *map, int tx, int ty);
 
-// Returns the NPC standing at tile (tx,ty), or NULL if there isn't one.
-// The returned pointer aliases map->npcs and is valid as long as map is.
-// A NULL map returns NULL.
-const Npc* FindNpcAt(const TileMap *map, int tx, int ty);
-
 // Returns the item placed at tile (tx,ty), or NULL if there isn't one.
 // The returned pointer aliases map->items and is valid as long as map is.
 // A NULL map returns NULL.

@@ -70,6 +70,7 @@ case "$(uname -s)" in
         $SUDO apt-get install -y -qq --no-install-recommends \
             build-essential cmake git ca-certificates pkg-config \
             valgrind shellcheck python3 \
+            clang libclang-rt-dev \
             libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
             libgl1-mesa-dev libglu1-mesa-dev libasound2-dev \
             libwayland-dev libxkbcommon-dev wayland-protocols >/dev/null

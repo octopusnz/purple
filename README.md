@@ -94,6 +94,7 @@ act runs only the Linux jobs; the macOS and Windows jobs run on GitHub.
 
 ```bash
 ./compile.sh --fuzz       # Quick run: 60s per target (7 min total)
+FUZZ_SECONDS=20 ./compile.sh --fuzz  # Shorter quick run (CI uses this)
 ./compile.sh --fuzz-long  # Extended run: 12 min per target (84 min total)
 ```
 

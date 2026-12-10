@@ -482,17 +482,6 @@ const Warp* FindWarpAt(const TileMap *map, int tx, int ty)
     return NULL;
 }
 
-const Npc* FindNpcAt(const TileMap *map, int tx, int ty)
-{
-    if (!map) return NULL;
-    for (int i = 0; i < map->npcCount; ++i) {
-        if (map->npcs[i].tileX == tx && map->npcs[i].tileY == ty) {
-            return &map->npcs[i];
-        }
-    }
-    return NULL;
-}
-
 const Item* FindItemAt(const TileMap *map, int tx, int ty)
 {
     if (!map) return NULL;
