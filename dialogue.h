@@ -10,6 +10,8 @@
 #ifndef DIALOGUE_H
 #define DIALOGUE_H
 
+#include <stdio.h>
+
 #define DIALOGUE_MAX_LINES 16
 #define DIALOGUE_MAX_LINE_LEN 128
 #define DIALOGUE_MAX_CONVERSATIONS 8
@@ -61,10 +63,19 @@ typedef struct {
 // *set.
 int LoadDialogueSet(DialogueSet *set, const char *path);
 
+// LoadDialogueSet's parse, read from an already-open stream from its
+// current position to end of file. The stream is left open (the caller
+// closes it). A NULL fp fails and zeroes *set.
+int LoadDialogueSetFromStream(DialogueSet *set, FILE *fp);
+
 // The chatter in a script, read under exactly LoadDialogueSet's rules (a
 // script it rejects yields no chatter). Returns 1 on success, even for a
 // script with no chatter; on failure returns 0 and zeroes *chatter.
 int LoadChatter(Chatter *chatter, const char *path);
+
+// LoadChatter's parse, read from an already-open stream (left open, as
+// with LoadDialogueSetFromStream). A NULL fp fails and zeroes *chatter.
+int LoadChatterFromStream(Chatter *chatter, FILE *fp);
 
 // Which of someone's chatter suits the moment: their rain lines when it's
 // raining, else their night lines at night, else their any-time lines --

@@ -59,21 +59,14 @@
 #include <stdlib.h>
 #include <math.h>
 #include "../tilemap.h"
+#include "fuzz_memstream.h"
 
-// Parses the input as a map file straight from memory: no temp file, so
-// the fuzzer never waits on the disk (a filesystem stall once held an
-// fopen for 31 s and was reported as a parser timeout) and runs faster.
+// Parses the input as a map file straight from memory (see
+// fuzz_memstream.h). Returns -1 if no stream could be opened.
 static int LoadTileMapFromBytes(TileMap *map, const uint8_t *data, size_t size)
 {
-    // POSIX lets fmemopen refuse a zero-length buffer, so an empty input is
-    // a one-byte stream whose byte is read off first: the parser then sees
-    // exactly what an empty file gives it, immediate end of file.
-    static char emptyByte[1];
-    // A read-only ("r") stream never writes, so casting away const is safe.
-    FILE *fp = (size == 0) ? fmemopen(emptyByte, 1, "r")
-                           : fmemopen((void *)(uintptr_t)data, size, "r");
+    FILE *fp = OpenBytes(data, size);
     if (!fp) return -1;
-    if (size == 0) (void)fgetc(fp);
     int ok = LoadTileMapFromStream(map, fp);
     fclose(fp);
     return ok;

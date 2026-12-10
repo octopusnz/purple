@@ -303,6 +303,7 @@ purple/
 │   ├── fuzz_tilemap_parse.c       # Tile map file parser fuzzer (all sections)
 │   ├── fuzz_dialogue_parse.c      # Dialogue script parser fuzzer
 │   ├── fuzz_savegame_load.c       # Save-game file parser fuzzer
+│   ├── fuzz_memstream.h           # In-memory input streams for the three parser fuzzers
 │   └── fuzz_resource_path.c       # Resource path discovery fuzzer
 ├── test/
 │   └── test.c               # Unit tests (Unity framework)
@@ -398,6 +399,9 @@ Seven libFuzzer targets provide coverage-guided testing:
 7. **fuzz_resource_path**: Tests resource path discovery
 
 All fuzzers use AddressSanitizer and UndefinedBehaviorSanitizer for memory safety validation.
+The three parser fuzzers (tile map, dialogue, save game) hand their input to the
+parsers as an in-memory stream (`fmemopen`) rather than a temp file, so they never
+wait on the disk and leave nothing behind in `/tmp`.
 
 ### Debug Analysis
 

@@ -11,6 +11,8 @@
 #ifndef SAVEGAME_H
 #define SAVEGAME_H
 
+#include <stdio.h>
+
 #define SAVEGAME_MAX_ITEMS 32
 #define SAVEGAME_MAP_PATH_LEN 64
 #define SAVEGAME_ITEM_NAME_LEN 32
@@ -40,6 +42,11 @@ typedef struct {
 // yet" -- callers fall back to default startup state. Malformed item lines
 // after a valid first line are skipped, not fatal.
 void LoadSaveGame(SaveGame *save);
+
+// LoadSaveGame's parse, read from an already-open stream from its current
+// position to end of file. The stream is left open (the caller closes it).
+// A NULL fp leaves *save zeroed, like a missing file.
+void LoadSaveGameFromStream(SaveGame *save, FILE *fp);
 
 // Save to persistent storage. The file is replaced atomically (written to a
 // temp file, then renamed), so a crash or full disk mid-save leaves the

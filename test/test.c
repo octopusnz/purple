@@ -876,6 +876,78 @@ static int LoadFirstConversation(Dialogue *out, const char *path) {
     return ok;
 }
 
+// The stream parsers behind LoadDialogueSet and LoadChatter: NULL
+// arguments fail and still zero what they were given.
+void test_LoadDialogueStreams_NullArgs(void) {
+    static DialogueSet set;
+    static Chatter chatter;
+    set.conversationCount = 5;
+    chatter.lineCount[CHATTER_ANY] = 3;
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogueSetFromStream(&set, NULL));
+    TEST_ASSERT_EQUAL_INT(0, set.conversationCount);
+    TEST_ASSERT_EQUAL_INT(0, LoadChatterFromStream(&chatter, NULL));
+    TEST_ASSERT_EQUAL_INT(0, chatter.lineCount[CHATTER_ANY]);
+
+    const char *path = WriteTempDialogueFile("LINES\n1\nHi.\n");
+    TEST_ASSERT_NOT_NULL(path);
+    FILE *fp = fopen(path, "r");
+    TEST_ASSERT_NOT_NULL(fp);
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogueSetFromStream(NULL, fp));
+    TEST_ASSERT_EQUAL_INT(0, LoadChatterFromStream(NULL, fp));
+    fclose(fp);
+}
+
+// LoadDialogueSet and LoadChatter wrap the stream parsers, so parsing an
+// open stream must give exactly the same result, byte for byte, for the
+// game's own scripts (conversations and every chatter mood).
+void test_LoadDialogueStreams_MatchPathLoaders(void) {
+    const char *scripts[] = { "baker.txt", "beekeeper.txt", "fern.txt",
+                              "traveller.txt", "sign_welcome.txt" };
+    for (size_t i = 0; i < sizeof(scripts) / sizeof(scripts[0]); ++i) {
+        char path[512];
+        snprintf(path, sizeof(path), "%s/dialogue/%s", find_resource_directory(), scripts[i]);
+        static DialogueSet setFromPath, setFromStream;
+        static Chatter chatterFromPath, chatterFromStream;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, LoadDialogueSet(&setFromPath, path), scripts[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, LoadChatter(&chatterFromPath, path), scripts[i]);
+
+        FILE *fp = fopen(path, "r");
+        TEST_ASSERT_NOT_NULL(fp);
+        int setOk = LoadDialogueSetFromStream(&setFromStream, fp);
+        rewind(fp);
+        int chatterOk = LoadChatterFromStream(&chatterFromStream, fp);
+        fclose(fp);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, setOk, scripts[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, chatterOk, scripts[i]);
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&setFromPath, &setFromStream, sizeof(DialogueSet), scripts[i]);
+        TEST_ASSERT_EQUAL_MEMORY_MESSAGE(&chatterFromPath, &chatterFromStream, sizeof(Chatter), scripts[i]);
+    }
+}
+
+// The caller owns the stream: the parsers must not close it, on failure or
+// on success.
+void test_LoadDialogueStreams_LeaveStreamOpen(void) {
+    static DialogueSet set;
+    static Chatter chatter;
+    const char *path = WriteTempDialogueFile("NOTLINES\n1\nHi.\n");
+    TEST_ASSERT_NOT_NULL(path);
+    FILE *fp = fopen(path, "r");
+    TEST_ASSERT_NOT_NULL(fp);
+    TEST_ASSERT_EQUAL_INT(0, LoadDialogueSetFromStream(&set, fp));
+    TEST_ASSERT_EQUAL_INT(0, fseek(fp, 0, SEEK_SET));  // still usable
+    TEST_ASSERT_EQUAL_INT('N', fgetc(fp));
+    TEST_ASSERT_EQUAL_INT(0, fclose(fp));
+
+    path = WriteTempDialogueFile("LINES\n1\nHi.\nCHATTER\n1\nLovely day.\n");
+    TEST_ASSERT_NOT_NULL(path);
+    fp = fopen(path, "r");
+    TEST_ASSERT_NOT_NULL(fp);
+    TEST_ASSERT_EQUAL_INT(1, LoadChatterFromStream(&chatter, fp));
+    TEST_ASSERT_EQUAL_INT(1, chatter.lineCount[CHATTER_ANY]);
+    TEST_ASSERT_EQUAL_INT(EOF, fgetc(fp));  // read to the end, still open
+    TEST_ASSERT_EQUAL_INT(0, fclose(fp));
+}
+
 void test_LoadDialogueSet_ParsesValidScript(void) {
     const char *path = WriteTempDialogueFile("LINES\n2\nHello there!\nGoodbye now.\n");
     TEST_ASSERT_NOT_NULL(path);
@@ -960,6 +1032,83 @@ void test_AddSaveGameItem_NullNameDoesNotCrash(void) {
     SaveGame save = {0};
     AddSaveGameItem(&save, 1, NULL);
     TEST_ASSERT_EQUAL_INT(0, save.itemCount);
+}
+
+// Point HOME at a fresh temp directory and write content as its save
+// file. Returns the save file's path (static), or NULL on failure.
+static const char *WriteTempSaveFile(const char *content) {
+    static char savePath[TEST_PATH_SIZE];
+    char tempHome[TEST_DIR_SIZE];
+    if (!MakeTempDir(tempHome, sizeof(tempHome), "purpletest")) return NULL;
+    TestSetEnv("HOME", tempHome);  // restored by tearDown
+    char purpleDir[TEST_SUBDIR_SIZE];
+    snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
+    TestMkdir(purpleDir);
+    snprintf(savePath, sizeof(savePath), "%s/save.txt", purpleDir);
+    FILE *fp = fopen(savePath, "w");
+    if (!fp) return NULL;
+    fputs(content, fp);
+    fclose(fp);
+    return savePath;
+}
+
+void test_LoadSaveGameFromStream_NullArgs(void) {
+    LoadSaveGameFromStream(NULL, NULL);  // must not crash
+    SaveGame save;
+    memset(&save, 0x5A, sizeof(save));  // must be cleared even on failure
+    LoadSaveGameFromStream(&save, NULL);
+    TEST_ASSERT_EQUAL_STRING("", save.mapPath);
+    TEST_ASSERT_EQUAL_INT(0, save.itemCount);
+    TEST_ASSERT_EQUAL_INT(0, save.gold);
+}
+
+// LoadSaveGame wraps the stream parser, so parsing the save file from an
+// open stream must give exactly the same save, byte for byte -- including
+// the skipped lines and the unused tail of each item name.
+void test_LoadSaveGameFromStream_MatchesLoadSaveGame(void) {
+    const char *path = WriteTempSaveFile("maps/town.map;12;9;250;3\n"
+                                         "1;Rusty Key\n"
+                                         "not a valid item line\n"
+                                         "-4;Negative\n"
+                                         "7;Old Coin\n"
+                                         "9;\n");
+    if (!path) TEST_IGNORE_MESSAGE("Failed to write a temp save file");
+    SaveGame fromPath, fromStream;
+    memset(&fromPath, 0x5A, sizeof(fromPath));
+    memset(&fromStream, 0xA5, sizeof(fromStream));
+    LoadSaveGame(&fromPath);
+    FILE *fp = fopen(path, "r");
+    TEST_ASSERT_NOT_NULL(fp);
+    LoadSaveGameFromStream(&fromStream, fp);
+    fclose(fp);
+    TEST_ASSERT_EQUAL_STRING("maps/town.map", fromStream.mapPath);
+    TEST_ASSERT_EQUAL_INT(250, fromStream.gold);
+    TEST_ASSERT_EQUAL_INT(2, fromStream.itemCount);
+    TEST_ASSERT_EQUAL_MEMORY(&fromPath, &fromStream, sizeof(SaveGame));
+}
+
+// The caller owns the stream: the parser must not close it, on failure or
+// on success.
+void test_LoadSaveGameFromStream_LeavesStreamOpen(void) {
+    const char *path = WriteTempSaveFile("no semicolons here\n");
+    if (!path) TEST_IGNORE_MESSAGE("Failed to write a temp save file");
+    FILE *fp = fopen(path, "r");
+    TEST_ASSERT_NOT_NULL(fp);
+    SaveGame save;
+    LoadSaveGameFromStream(&save, fp);
+    TEST_ASSERT_EQUAL_STRING("", save.mapPath);
+    TEST_ASSERT_EQUAL_INT(0, fseek(fp, 0, SEEK_SET));  // still usable
+    TEST_ASSERT_EQUAL_INT('n', fgetc(fp));
+    TEST_ASSERT_EQUAL_INT(0, fclose(fp));
+
+    path = WriteTempSaveFile("maps/town.map;1;2\n3;Lamp\n");
+    if (!path) TEST_IGNORE_MESSAGE("Failed to write a temp save file");
+    fp = fopen(path, "r");
+    TEST_ASSERT_NOT_NULL(fp);
+    LoadSaveGameFromStream(&save, fp);
+    TEST_ASSERT_EQUAL_INT(1, save.itemCount);
+    TEST_ASSERT_EQUAL_INT(EOF, fgetc(fp));  // read to the end, still open
+    TEST_ASSERT_EQUAL_INT(0, fclose(fp));
 }
 
 void test_LoadSaveGame_NoFileReturnsEmpty(void) {
@@ -5083,6 +5232,9 @@ int main(void) {
     RUN_TEST(test_FindItemAt_ReturnsNullForNoMatch);
 
     // Dialogue tests
+    RUN_TEST(test_LoadDialogueStreams_NullArgs);
+    RUN_TEST(test_LoadDialogueStreams_MatchPathLoaders);
+    RUN_TEST(test_LoadDialogueStreams_LeaveStreamOpen);
     RUN_TEST(test_LoadDialogueSet_ParsesValidScript);
     RUN_TEST(test_LoadDialogueSet_RejectsMissingLinesMarker);
     RUN_TEST(test_LoadDialogueSet_RejectsNegativeCount);
@@ -5092,6 +5244,9 @@ int main(void) {
     RUN_TEST(test_LoadDialogueSet_ZeroLinesIsValid);
 
     // SaveGame tests
+    RUN_TEST(test_LoadSaveGameFromStream_NullArgs);
+    RUN_TEST(test_LoadSaveGameFromStream_MatchesLoadSaveGame);
+    RUN_TEST(test_LoadSaveGameFromStream_LeavesStreamOpen);
     RUN_TEST(test_LoadSaveGame_NoFileReturnsEmpty);
     RUN_TEST(test_SaveAndLoadSaveGame_RoundTrips);
     RUN_TEST(test_AddSaveGameItem_IgnoresDuplicate);

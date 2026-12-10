@@ -5,11 +5,11 @@
     SPDX-License-Identifier: MIT
     See LICENSE.txt for 3rd party library and other resource licenses.
     File: fuzz_dialogue_parse.c
-    Description: Coverage-guided fuzz testing for LoadDialogueSet and
-                 LoadChatter file parsing, and NextConversation
+    Description: Coverage-guided fuzz testing for dialogue script parsing
+                 (LoadDialogueSet's and LoadChatter's), and NextConversation
 
     Exercises the line-based dialogue script parser in dialogue.c with
-    arbitrary byte sequences:
+    arbitrary byte sequences, read straight from memory (fuzz_memstream.h):
       - Missing/misspelled LINES marker
       - Malformed/out-of-range line count
       - Missing lines (EOF before `count` lines are read)
@@ -25,7 +25,7 @@
          and every line within it is a null-terminated string strictly
          shorter than DIALOGUE_MAX_LINE_LEN
       4. Only the first conversation may be empty
-      5. Calls with a NULL set or path fail without crashing
+      5. Calls with a NULL set, stream or path fail without crashing
       6. Talking repeatedly (NextConversation) always picks a conversation
          that exists, the first talk picks the first, and no talk repeats
          the one before it (when there's more than one)
@@ -39,32 +39,23 @@
          suits
 ========================================================================= */
 
+/* Required for fmemopen (POSIX.1-2008) */
+#define _POSIX_C_SOURCE 200809L
+
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
-#include <unistd.h>
 #include "../dialogue.h"
 #include "../game.h"
-
-static char s_path[64];
-
-int LLVMFuzzerInitialize(int *argc, char ***argv)
-{
-    (void)argc;
-    (void)argv;
-    snprintf(s_path, sizeof(s_path), "/tmp/fuzz_dialogue_%d.txt", (int)getpid());
-    return 0;
-}
+#include "fuzz_memstream.h"
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-    FILE *fp = fopen(s_path, "wb");
+    FILE *fp = OpenBytes(data, size);
     if (!fp) return 0;
-    fwrite(data, 1, size, fp);
-    fclose(fp);
-
     static DialogueSet set;
-    int setOk = LoadDialogueSet(&set, s_path);
+    int setOk = LoadDialogueSetFromStream(&set, fp);
+    fclose(fp);
 
     /* ----- Invariant 1: the count is within the fixed capacity ----- */
     if (set.conversationCount < 0 || set.conversationCount > DIALOGUE_MAX_CONVERSATIONS) {
@@ -102,7 +93,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
     /* ----- Invariants 7-8: chatter ----- */
     static Chatter chatter;
-    int chatterOk = LoadChatter(&chatter, s_path);
+    fp = OpenBytes(data, size);
+    if (!fp) return 0;
+    int chatterOk = LoadChatterFromStream(&chatter, fp);
     if (chatterOk != setOk) __builtin_trap();
     for (int mood = 0; mood < CHATTER_MOOD_COUNT; ++mood) {
         int n = chatter.lineCount[mood];
@@ -126,11 +119,14 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             }
         }
     }
-    (void)LoadChatter(NULL, s_path);
-    (void)LoadChatter(&chatter, NULL);
 
     /* ----- Invariant 5: NULL safety, mirroring LoadTileMap's contract ----- */
-    if (LoadDialogueSet(NULL, s_path) != 0) __builtin_trap();
+    if (LoadChatterFromStream(NULL, fp) != 0) __builtin_trap();
+    if (LoadDialogueSetFromStream(NULL, fp) != 0) __builtin_trap();
+    fclose(fp);
+    if (LoadChatterFromStream(&chatter, NULL) != 0) __builtin_trap();
+    if (LoadChatter(&chatter, NULL) != 0) __builtin_trap();
+    if (LoadDialogueSetFromStream(&set, NULL) != 0 || set.conversationCount != 0) __builtin_trap();
     if (LoadDialogueSet(&set, NULL) != 0 || set.conversationCount != 0) __builtin_trap();
 
     return 0;

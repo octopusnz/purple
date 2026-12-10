@@ -73,16 +73,13 @@ static int ChatterMarker(const char *line)
     return -1;
 }
 
-// Parse a whole script: conversations into *set (or, with set NULL, only
-// checked), then chatter into *chatter. Both are zeroed first. Returns 1
-// if the script is valid.
-static int ParseScript(const char *path, DialogueSet *set, Chatter *chatter)
+// Parse a whole script from fp (left open): conversations into *set (or,
+// with set NULL, only checked), then chatter into *chatter. Both are zeroed
+// first. Returns 1 if the script is valid.
+static int ParseScript(FILE *fp, DialogueSet *set, Chatter *chatter)
 {
     if (set) memset(set, 0, sizeof(*set));
     memset(chatter, 0, sizeof(*chatter));
-    if (!path) return 0;
-
-    FILE *fp = fopen(path, "r");
     if (!fp) return 0;
 
     char line[DIALOGUE_LINE_BUFFER];
@@ -116,7 +113,6 @@ static int ParseScript(const char *path, DialogueSet *set, Chatter *chatter)
              ReadConversation(fp, line, sizeof(line), into) && into->lineCount > 0;
         count++;
     }
-    fclose(fp);
     if (!ok) {
         if (set) memset(set, 0, sizeof(*set));
         memset(chatter, 0, sizeof(*chatter));
@@ -126,17 +122,40 @@ static int ParseScript(const char *path, DialogueSet *set, Chatter *chatter)
     return 1;
 }
 
+// Parse the script at path: open it, parse, close it. A NULL path or a
+// file that won't open still zeroes both outputs.
+static int ParseScriptFile(const char *path, DialogueSet *set, Chatter *chatter)
+{
+    FILE *fp = path ? fopen(path, "r") : NULL;
+    int ok = ParseScript(fp, set, chatter);
+    if (fp) fclose(fp);
+    return ok;
+}
+
+int LoadDialogueSetFromStream(DialogueSet *set, FILE *fp)
+{
+    if (!set) return 0;
+    Chatter ignored;
+    return ParseScript(fp, set, &ignored);
+}
+
 int LoadDialogueSet(DialogueSet *set, const char *path)
 {
     if (!set) return 0;
     Chatter ignored;
-    return ParseScript(path, set, &ignored);
+    return ParseScriptFile(path, set, &ignored);
+}
+
+int LoadChatterFromStream(Chatter *chatter, FILE *fp)
+{
+    if (!chatter) return 0;
+    return ParseScript(fp, NULL, chatter);
 }
 
 int LoadChatter(Chatter *chatter, const char *path)
 {
     if (!chatter) return 0;
-    return ParseScript(path, NULL, chatter);
+    return ParseScriptFile(path, NULL, chatter);
 }
 
 int PickChatterMood(const Chatter *chatter, int night, int raining)

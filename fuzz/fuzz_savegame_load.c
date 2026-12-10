@@ -5,10 +5,12 @@
     SPDX-License-Identifier: MIT
     See LICENSE.txt for 3rd party library and other resource licenses.
     File: fuzz_savegame_load.c
-    Description: Coverage-guided fuzz testing for LoadSaveGame file parsing
+    Description: Coverage-guided fuzz testing for save-game parsing
+                 (LoadSaveGame's)
 
     Exercises the line-based save-game parser in savegame.c with arbitrary
-    byte sequences:
+    byte sequences, read straight from memory (fuzz_memstream.h; where the
+    save file lives is the unit tests' job, not the parser's):
       - Malformed first line (missing/extra fields, no semicolons, negative
         spawn coordinates)
       - Malformed item lines (missing fields, negative itemId) -- these must
@@ -17,7 +19,7 @@
       - Binary content and embedded null bytes
       - More than SAVEGAME_MAX_ITEMS item lines (overflow guard)
 
-    Invariants asserted after each LoadSaveGame call:
+    Invariants asserted after each parse:
       1. save.itemCount is within [0, SAVEGAME_MAX_ITEMS]
       2. If save.mapPath[0] == '\0' (no save / failed first line), itemCount
          is also 0 -- a save is never "itemsonly" with no map/spawn
@@ -29,37 +31,14 @@
          (both 0 when there's no save)
 ========================================================================= */
 
-/* Required for setenv, mkdir (POSIX.1-2001) */
-#define _POSIX_C_SOURCE 200112L
+/* Required for fmemopen (POSIX.1-2008) */
+#define _POSIX_C_SOURCE 200809L
 
 #include <stdint.h>
 #include <string.h>
 #include <stdio.h>
-#include <stdlib.h>
-#include <sys/stat.h>
-#include <sys/types.h>
-#include <unistd.h>
 #include "../savegame.h"
-
-/* Per-process temp paths set up once in LLVMFuzzerInitialize */
-static char s_home_dir[64];
-static char s_purple_dir[80];
-
-int LLVMFuzzerInitialize(int *argc, char ***argv)
-{
-    (void)argc;
-    (void)argv;
-
-    snprintf(s_home_dir, sizeof(s_home_dir), "/tmp/fuzz_sg_%d", (int)getpid());
-    snprintf(s_purple_dir, sizeof(s_purple_dir), "/tmp/fuzz_sg_%d/.purple", (int)getpid());
-
-    (void)mkdir(s_home_dir, 0700);
-    (void)mkdir(s_purple_dir, 0700);
-
-    setenv("HOME", s_home_dir, 1);
-
-    return 0;
-}
+#include "fuzz_memstream.h"
 
 static void CheckInvariants(const SaveGame *save)
 {
@@ -93,30 +72,17 @@ static void CheckInvariants(const SaveGame *save)
 
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
-    char savePath[128];
-    snprintf(savePath, sizeof(savePath), "%s/save.txt", s_purple_dir);
-
-    /* Write fuzzer bytes verbatim as the save file content. */
-    FILE *fp = fopen(savePath, "wb");
+    FILE *fp = OpenBytes(data, size);
     if (!fp) return 0;
-    fwrite(data, 1, size, fp);
-    fclose(fp);
-
     SaveGame save = {0};
-    LoadSaveGame(&save);
+    LoadSaveGameFromStream(&save, fp);
+    fclose(fp);
     CheckInvariants(&save);
 
-    /* ----- HOME-empty fallback path -----
-     * GetDataDir falls back to "." when HOME is empty or unset. Exercise
-     * that branch, then restore HOME for subsequent fuzz iterations.
-     */
-    {
-        setenv("HOME", "", 1);
-        SaveGame save2 = {0};
-        LoadSaveGame(&save2);
-        CheckInvariants(&save2);
-        setenv("HOME", s_home_dir, 1);
-    }
+    /* ----- NULL safety: no crash, and no stream means no save ----- */
+    LoadSaveGameFromStream(NULL, NULL);
+    LoadSaveGameFromStream(&save, NULL);
+    if (save.mapPath[0] != '\0' || save.itemCount != 0) __builtin_trap();
 
     return 0;
 }

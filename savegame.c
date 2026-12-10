@@ -43,14 +43,10 @@ static int CountFields(const char *line, char delim)
     return fields;
 }
 
-void LoadSaveGame(SaveGame *save)
+void LoadSaveGameFromStream(SaveGame *save, FILE *fp)
 {
     if (!save) return;
     ClearSaveGame(save);
-
-    char path[512];
-    GetDataFilePath(path, sizeof(path), "save.txt");
-    FILE *fp = fopen(path, "r");
     if (!fp) return;
 
     char line[SAVEGAME_LINE_BUFFER];
@@ -74,10 +70,7 @@ void LoadSaveGame(SaveGame *save)
              ParseWholeInt(f[4], &loaded.potions) &&
              IsInRange(loaded.potions, SAVEGAME_MAX_POTIONS);
     }
-    if (!ok) {
-        fclose(fp);
-        return;
-    }
+    if (!ok) return;
 
     // Remaining lines: itemId;name, one per collected item. Malformed (or
     // overlong) lines are skipped rather than aborting the whole load.
@@ -86,7 +79,7 @@ void LoadSaveGame(SaveGame *save)
            loaded.itemCount < SAVEGAME_MAX_ITEMS) {
         if (result != READLINE_OK || !SplitFields(line, ';', f, 2)) continue;
 
-        SavedItem item;
+        SavedItem item = {0};
         if (!ParseWholeInt(f[0], &item.itemId) || item.itemId < 0) continue;
         // Same rule SaveSaveGame applies, so whatever loads can be saved
         // back unchanged (e.g. no stray mid-line '\r').
@@ -95,8 +88,20 @@ void LoadSaveGame(SaveGame *save)
         loaded.items[loaded.itemCount++] = item;
     }
 
-    fclose(fp);
     *save = loaded;
+}
+
+void LoadSaveGame(SaveGame *save)
+{
+    if (!save) return;
+    ClearSaveGame(save);
+
+    char path[512];
+    GetDataFilePath(path, sizeof(path), "save.txt");
+    FILE *fp = fopen(path, "r");
+    if (!fp) return;
+    LoadSaveGameFromStream(save, fp);
+    fclose(fp);
 }
 
 void SaveSaveGame(const SaveGame *save)
