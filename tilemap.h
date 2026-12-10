@@ -73,8 +73,8 @@ typedef struct {
 
 // Parse a map from a text file at path into *map. Returns 1 on success.
 // On any failure (missing file, bad header, wrong dimensions, non-numeric or
-// out-of-range cell, wrong row/column count, malformed WARPS, NPCS, or
-// ITEMS section) returns 0 and zeroes *map (width = height = 0) rather than
+// out-of-range cell, wrong row/column count, malformed OVERLAY, WARPS,
+// NPCS, ITEMS, or ENEMIES section) returns 0 and zeroes *map (width = height = 0) rather than
 // leaving a partially-populated map. Parsing is strict: numbers must be
 // whole in-range ints (no trailing text, no overflow), each entry line must
 // have exactly its field count, a line longer than the read buffer is

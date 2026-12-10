@@ -63,7 +63,10 @@ void EnsureDataDirExists(void);
 // Atomic file replacement: write to "<path>.tmp", then rename over path on
 // success, so a crash or full disk mid-write leaves the previous file
 // intact instead of a truncated one. The data is flushed and fsync'd
-// before the rename, so this also holds across a power loss or OS crash.
+// before the rename, so the new file's contents can't be lost to a power
+// loss or OS crash. (The rename itself isn't synced -- that would need an
+// fsync of the directory -- so after a crash either the old or the new
+// file may be in place, but never a truncated one.)
 // BeginAtomicWrite returns the temp file (or NULL); tmpPath[tmpSize]
 // receives its name. CommitAtomicWrite closes it, checks for write errors,
 // and renames it into place, returning 1 on success; on any failure it

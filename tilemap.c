@@ -24,7 +24,8 @@ static void ClearMap(TileMap *map)
 }
 
 // Parse exactly `width` comma-separated integers in [0, maxValue] from line
-// into out[0..width-1] (out is untouched on failure only up to the bad cell). Rejects missing fields, non-numeric fields,
+// into out[0..width-1]. On failure, cells before the bad one may already
+// have been written. Rejects missing fields, non-numeric fields,
 // out-of-range values, and any trailing garbage after the last field
 // (which also rejects extra columns).
 static int ParseRow(const char *line, int width, unsigned short *out, long maxValue)

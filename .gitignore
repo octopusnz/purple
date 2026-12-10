@@ -3,4 +3,5 @@ fuzz/corpus/
 logs/
 .vscode/
 .github/
-.editorconfig__pycache__/
+.editorconfig
+__pycache__/

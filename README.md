@@ -89,6 +89,8 @@ After building, run the game:
 - **1**: Swing your sword at whatever is in front of you
 - **2**: Drink a healing potion (only when hurt)
 - **Up/Down, Space** (in a shop): Choose a ware, buy it; choose "Leave" to close the shop
+- **Esc**: Quit the game at once (progress is saved, but health isn't). Esc doesn't close
+  a shop or dialogue; it quits
 
 ## Gameplay
 
@@ -144,7 +146,8 @@ After building, run the game:
 - Your gold and potions show under the health pips
 - Talking to a shopkeeper plays their lines, then opens their shop: Up/Down to choose,
   Space to buy, and "Leave" to close it. Each row shows its price (red if you can't
-  afford it), or OWNED / FULL
+  afford it), OWNED for a one-off ware you already have, FULL when you carry the most
+  potions, or NO ROOM when your item list (32 items) is full
   - **The Violet Phial**: Healing Potion (12 gold). Carry up to 5; press 2 to drink one
     and heal 3
   - **Brannoc's Smithy**: Steel Sword (60 gold), sold once. It deals 2 damage, so a slime
@@ -212,10 +215,9 @@ purple/
 │   ├── maps/                # Tile maps: the town, its buildings, the Old Wood, and a test fixture
 │   ├── dialogue/            # Dialogue scripts (custom text format)
 │   ├── kenney/              # Art: Kenney's Tiny Dungeon and Tiny Town sheets (CC0)
-│   ├── orbitron/            # Orbitron variable font files
+│   ├── orbitron/            # Orbitron variable font and its license (OFL-LICENSE.txt)
 │   ├── RAY-LICENSE.txt      # Raylib license
-│   ├── UNITY-LICENSE.txt    # Unity test framework license
-│   └── OFL-LICENSE.txt      # Orbitron font license
+│   └── UNITY-LICENSE.txt    # Unity test framework license
 ├── build/                   # Compiled binaries and artifacts
 │   ├── main                 # Production binary
 │   ├── test_runner          # Test suite binary
@@ -229,7 +231,7 @@ purple/
 
 ### Unit Tests
 
-The project includes 264 unit tests covering:
+The project includes 266 unit tests covering:
 
 - Actor movement, tile collision resolution, corner assist through doorways, and
   walk-cycle animation
@@ -243,7 +245,8 @@ The project includes 264 unit tests covering:
 - The shipped maps: only known art, slimes only in the Old Wood and away from its
   entrance, every shopkeeper runs a real shop, every NPC's dialogue loads and they can
   be reached, every door lands on open ground and has a way back, every shop and home
-  can be entered from town, and a new game's spawn is open ground
+  can be entered from town, a new game's spawn is open ground, item ids are unique and
+  don't clash with shop wares, and every dialogue line fits the dialogue box
 - Dialogue script parsing (valid and malformed input)
 - Save-game persistence, including gold and potions and saves from before gold existed
   (valid and malformed input)
@@ -291,7 +294,7 @@ All logs are saved to `logs/` directory with timestamps.
 
 ## Save Game
 
-Progress (current room, spawn tile, and collected items) is stored at
+Progress (current room, spawn tile, gold, potions, and collected items) is stored at
 `$HOME/.purple/save.txt` and loaded automatically on launch; see `savegame.c/h`.
 Saves are written atomically (to `save.txt.tmp`, then renamed into place), so a crash
 mid-save keeps the previous save. A saved spawn that no longer fits the map (out of

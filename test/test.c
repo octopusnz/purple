@@ -2515,6 +2515,61 @@ void test_ShippedMaps_ItemsLieOnOpenGround(void) {
     }
 }
 
+void test_ShippedMaps_ItemIdsAreUniqueAndClearOfShopWares(void) {
+    // Item ids are unique only by convention, and the save records found
+    // and bought items in one list: a map item reusing a shop ware's id
+    // would count as owning that ware (e.g. the Steel Sword), and two map
+    // items sharing an id would make picking up one hide the other.
+    static TileMap map;
+    int ids[SHIPPED_MAP_COUNT * TILEMAP_MAX_ITEMS];
+    int idCount = 0;
+    const char *const shops[] = { "general", "smithy", "apothecary" };
+    for (size_t m = 0; m < SHIPPED_MAP_COUNT; ++m) {
+        LoadShippedMap(&map, SHIPPED_MAPS[m]);
+        for (int i = 0; i < map.itemCount; ++i) {
+            const Item *item = &map.items[i];
+            for (int k = 0; k < idCount; ++k) {
+                TEST_ASSERT_NOT_EQUAL_MESSAGE(ids[k], item->itemId, item->name);
+            }
+            ids[idCount++] = item->itemId;
+            for (size_t s = 0; s < sizeof(shops) / sizeof(shops[0]); ++s) {
+                const Shop *shop = FindShop(shops[s]);
+                TEST_ASSERT_NOT_NULL(shop);
+                for (int w = 0; w < shop->wareCount; ++w) {
+                    if (shop->wares[w].kind == WARE_POTION) continue;  // no item id
+                    TEST_ASSERT_NOT_EQUAL_MESSAGE(shop->wares[w].itemId, item->itemId,
+                                                  item->name);
+                }
+            }
+        }
+    }
+}
+
+// Dialogue text isn't wrapped, and the dialogue box leaves about 1080 px
+// for a line. Measured with the game's font at its dialogue size, a
+// 66-character line is 693 px (about 10.5 px a character), so 72
+// characters keeps ordinary text clear of the edge. (The loader itself
+// accepts up to DIALOGUE_MAX_LINE_LEN - 1 = 127, which would overflow.)
+#define DIALOGUE_MAX_SHOWN_CHARS 72
+
+void test_ShippedDialogue_LinesFitTheDialogueBox(void) {
+    static TileMap map;
+    for (size_t m = 0; m < SHIPPED_MAP_COUNT; ++m) {
+        LoadShippedMap(&map, SHIPPED_MAPS[m]);
+        for (int i = 0; i < map.npcCount; ++i) {
+            char path[512];
+            snprintf(path, sizeof(path), "%s/%s", find_resource_directory(),
+                     map.npcs[i].dialogueFile);
+            Dialogue dialogue;
+            TEST_ASSERT_TRUE_MESSAGE(LoadDialogue(&dialogue, path), map.npcs[i].dialogueFile);
+            for (int l = 0; l < dialogue.lineCount; ++l) {
+                TEST_ASSERT_TRUE_MESSAGE(strlen(dialogue.lines[l]) <= DIALOGUE_MAX_SHOWN_CHARS,
+                                         dialogue.lines[l]);
+            }
+        }
+    }
+}
+
 // ==================== Combat ====================
 
 // An open w x h room (all walkable), built in memory.
@@ -3736,6 +3791,8 @@ int main(void) {
     RUN_TEST(test_ShippedMaps_EveryInteriorIsReachableFromTown);
     RUN_TEST(test_ShippedMaps_TownCentreIsANewGameSpawn);
     RUN_TEST(test_ShippedMaps_ItemsLieOnOpenGround);
+    RUN_TEST(test_ShippedMaps_ItemIdsAreUniqueAndClearOfShopWares);
+    RUN_TEST(test_ShippedDialogue_LinesFitTheDialogueBox);
     RUN_TEST(test_InitPlayerCombat_FullHealthNoTimers);
     RUN_TEST(test_TryStartAttack_RespectsSwingAndCooldown);
     RUN_TEST(test_TryStartAttack_NotWhenDefeatedOrNull);
