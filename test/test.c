@@ -31,9 +31,15 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <ftw.h>
 #include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>  // _mkdir, _rmdir, _chdir, _getcwd
+#include <io.h>      // _findfirst, _chmod
+#include <process.h> // _getpid
+#else
+#include <ftw.h>
 #include <unistd.h>
+#endif
 
 /* Fail the build immediately if the raylib header version is below 6.
  * This catches a header/library mismatch (e.g. old libraylib.a installed)
@@ -46,6 +52,93 @@
 // Forward declarations
 const char* find_resource_directory(void);
 
+// ---- Portability (POSIX / Windows) ----
+// The few OS calls the tests make, behind one name each. windows.h isn't
+// used: its names (Rectangle, DrawText, CloseWindow...) clash with raylib's.
+// Temp directories live under %TEMP% on Windows, which is far longer than
+// /tmp, so path buffers are sized for that.
+#define TEST_DIR_SIZE    256   // a temp directory
+#define TEST_SUBDIR_SIZE 288   // a directory inside one (+ "/.purple" etc.)
+#define TEST_PATH_SIZE   384   // a file inside either
+
+static int TestSetEnv(const char *name, const char *value) {
+#ifdef _WIN32
+    return _putenv_s(name, value);  // note: an empty value unsets it
+#else
+    return setenv(name, value, 1);
+#endif
+}
+
+static int TestUnsetEnv(const char *name) {
+#ifdef _WIN32
+    return _putenv_s(name, "");
+#else
+    return unsetenv(name);
+#endif
+}
+
+static int TestMkdir(const char *path) {
+#ifdef _WIN32
+    return _mkdir(path);
+#else
+    return mkdir(path, 0700);
+#endif
+}
+
+static int TestChdir(const char *path) {
+#ifdef _WIN32
+    return _chdir(path);
+#else
+    return chdir(path);
+#endif
+}
+
+static char *TestGetCwd(char *buf, size_t size) {
+#ifdef _WIN32
+    return _getcwd(buf, (int)size);
+#else
+    return getcwd(buf, size);
+#endif
+}
+
+// Best-effort recursive delete. A test may leave a directory read-only
+// (permission-failure tests restore it themselves, but only if they reach
+// that line), so permissions are reset before removing.
+#ifdef _WIN32
+static void TestRemoveTree(const char *path) {
+    char pattern[TEST_PATH_SIZE];
+    snprintf(pattern, sizeof(pattern), "%s/*", path);
+    struct _finddata_t entry;
+    intptr_t handle = _findfirst(pattern, &entry);
+    if (handle != -1) {
+        do {
+            if (strcmp(entry.name, ".") == 0 || strcmp(entry.name, "..") == 0) continue;
+            char child[TEST_PATH_SIZE];
+            snprintf(child, sizeof(child), "%s/%s", path, entry.name);
+            if (entry.attrib & _A_SUBDIR) {
+                TestRemoveTree(child);
+            } else {
+                (void)_chmod(child, _S_IREAD | _S_IWRITE);
+                (void)remove(child);
+            }
+        } while (_findnext(handle, &entry) == 0);
+        _findclose(handle);
+    }
+    (void)_rmdir(path);
+}
+#else
+static int RemoveTreeEntry(const char *path, const struct stat *sb, int flag, struct FTW *ftwbuf) {
+    (void)sb; (void)flag; (void)ftwbuf;
+    chmod(path, 0700);
+    remove(path);
+    return 0;
+}
+
+static void TestRemoveTree(const char *path) {
+    nftw(path, RemoveTreeEntry, 8, FTW_DEPTH | FTW_PHYS);
+}
+#endif
+
 // ---- Per-test environment isolation ----
 // setUp snapshots HOME and the working directory into owned buffers (never
 // holding a getenv() pointer across setenv(), which POSIX doesn't guarantee
@@ -53,47 +146,75 @@ const char* find_resource_directory(void);
 // runs tearDown even after a failed assertion longjmps out of a test, a
 // failing test can no longer leak its temp HOME/cwd into every later test.
 // Temp directories made via MakeTempDir are removed in tearDown too, so test
-// runs no longer accumulate /tmp/purple* directories.
+// runs no longer accumulate temp directories.
+//
+// On Windows the data directory prefers %APPDATA% over HOME, so setUp also
+// clears APPDATA (restored in tearDown): the tests then steer the data
+// directory through HOME on every platform.
 #define MAX_TRACKED_TEMP_DIRS 16
 static char g_savedHome[512];
 static int  g_hadHome;
 static char g_savedCwd[1024];
 static int  g_hadCwd;
-static char g_tempDirs[MAX_TRACKED_TEMP_DIRS][64];
+static char g_tempDirs[MAX_TRACKED_TEMP_DIRS][TEST_DIR_SIZE];
 static int  g_tempDirCount;
+#ifdef _WIN32
+static char g_savedAppData[512];
+static int  g_hadAppData;
+#endif
 
-// mkdtemp() wrapper that records the directory for removal in tearDown.
-static char* MakeTempDir(char *tmpl) {
-    char *dir = mkdtemp(tmpl);
+// Creates a fresh, uniquely named directory "<temp root>/<prefix>..." in
+// buf, records it for removal in tearDown, and returns buf (NULL on
+// failure). The temp root is /tmp, or %TEMP% on Windows.
+static char *MakeTempDir(char *buf, size_t size, const char *prefix) {
+#ifdef _WIN32
+    // No mkdtemp on Windows (and _mktemp allows only 26 names per
+    // template), so pick names from the pid and a counter until one is new.
+    static unsigned counter;
+    const char *root = getenv("TEMP");
+    if (!root || root[0] == '\0') root = getenv("TMP");
+    if (!root || root[0] == '\0') root = ".";
+    char *dir = NULL;
+    for (int attempt = 0; attempt < 100 && !dir; ++attempt) {
+        int n = snprintf(buf, size, "%s/%s%d_%u", root, prefix, _getpid(), counter++);
+        if (n < 0 || (size_t)n >= size) return NULL;
+        if (_mkdir(buf) == 0) dir = buf;
+    }
+#else
+    int n = snprintf(buf, size, "/tmp/%sXXXXXX", prefix);
+    if (n < 0 || (size_t)n >= size) return NULL;
+    char *dir = mkdtemp(buf);
+#endif
     if (dir && g_tempDirCount < MAX_TRACKED_TEMP_DIRS) {
         snprintf(g_tempDirs[g_tempDirCount++], sizeof(g_tempDirs[0]), "%s", dir);
     }
     return dir;
 }
 
-static int RemoveTreeEntry(const char *path, const struct stat *sb, int flag, struct FTW *ftwbuf) {
-    (void)sb; (void)flag; (void)ftwbuf;
-    // Best-effort: a test may leave a directory read-only (permission-failure
-    // tests restore it themselves, but only if they reach that line).
-    chmod(path, 0700);
-    remove(path);
-    return 0;
-}
-
 void setUp(void) {
     const char *home = getenv("HOME");
     g_hadHome = (home != NULL);
     if (g_hadHome) snprintf(g_savedHome, sizeof(g_savedHome), "%s", home);
-    g_hadCwd = (getcwd(g_savedCwd, sizeof(g_savedCwd)) != NULL);
+    g_hadCwd = (TestGetCwd(g_savedCwd, sizeof(g_savedCwd)) != NULL);
     g_tempDirCount = 0;
+#ifdef _WIN32
+    const char *appData = getenv("APPDATA");
+    g_hadAppData = (appData != NULL);
+    if (g_hadAppData) snprintf(g_savedAppData, sizeof(g_savedAppData), "%s", appData);
+    TestUnsetEnv("APPDATA");
+#endif
 }
 
 void tearDown(void) {
-    if (g_hadHome) setenv("HOME", g_savedHome, 1);
-    else unsetenv("HOME");
-    if (g_hadCwd) (void)chdir(g_savedCwd);
+    if (g_hadHome) TestSetEnv("HOME", g_savedHome);
+    else TestUnsetEnv("HOME");
+#ifdef _WIN32
+    if (g_hadAppData) TestSetEnv("APPDATA", g_savedAppData);
+    else TestUnsetEnv("APPDATA");
+#endif
+    if (g_hadCwd) (void)TestChdir(g_savedCwd);
     for (int i = 0; i < g_tempDirCount; ++i) {
-        nftw(g_tempDirs[i], RemoveTreeEntry, 8, FTW_DEPTH | FTW_PHYS);
+        TestRemoveTree(g_tempDirs[i]);
     }
     g_tempDirCount = 0;
 }
@@ -154,23 +275,22 @@ void test_FindResourceDirectory_FallsBackWhenNoneFound(void) {
      * into any other test -- this test has no dependency on RUN_TEST order.
      */
     char origCwd[512];
-    TEST_ASSERT_NOT_NULL(getcwd(origCwd, sizeof(origCwd)));
+    TEST_ASSERT_NOT_NULL(TestGetCwd(origCwd, sizeof(origCwd)));
 
-    char tempDir[64];
-    snprintf(tempDir, sizeof(tempDir), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempDir)) {
+    char tempDir[TEST_DIR_SIZE];
+    if (!MakeTempDir(tempDir, sizeof(tempDir), "purpletest")) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
 
-    char level1[80], level2[96], level3[112];
+    char level1[TEST_SUBDIR_SIZE], level2[TEST_SUBDIR_SIZE], level3[TEST_SUBDIR_SIZE];
     snprintf(level1, sizeof(level1), "%s/a", tempDir);
     snprintf(level2, sizeof(level2), "%s/a/b", tempDir);
     snprintf(level3, sizeof(level3), "%s/a/b/c", tempDir);
-    if (mkdir(level1, 0700) != 0 || mkdir(level2, 0700) != 0 || mkdir(level3, 0700) != 0) {
+    if (TestMkdir(level1) != 0 || TestMkdir(level2) != 0 || TestMkdir(level3) != 0) {
         TEST_IGNORE_MESSAGE("Failed to create nested temp directories");
     }
 
-    TEST_ASSERT_EQUAL_INT(0, chdir(level3));
+    TEST_ASSERT_EQUAL_INT(0, TestChdir(level3));
     ResetResourceDirectoryCacheForTesting();
     const char *dir = FindResourceDirectory();
     int fallbackCorrect = (dir != NULL && strcmp(dir, "./resources") == 0);
@@ -178,7 +298,7 @@ void test_FindResourceDirectory_FallsBackWhenNoneFound(void) {
     // Reset again and return to the real cwd so the next real call re-scans
     // for the genuine resources/ directory instead of reusing this fake one.
     ResetResourceDirectoryCacheForTesting();
-    TEST_ASSERT_EQUAL_INT(0, chdir(origCwd));
+    TEST_ASSERT_EQUAL_INT(0, TestChdir(origCwd));
 
     TEST_ASSERT_TRUE(fallbackCorrect);
 }
@@ -286,10 +406,9 @@ void test_FontFile_ExistsAndValid(void) {
 // valid until the next call). Used to feed LoadTileMap arbitrary/malformed
 // input without touching the real resources/maps directory.
 static const char* WriteTempMapFile(const char *content) {
-    static char path[160];
-    char tempDir[64];
-    snprintf(tempDir, sizeof(tempDir), "/tmp/purpletilemapXXXXXX");
-    if (!MakeTempDir(tempDir)) return NULL;
+    static char path[TEST_PATH_SIZE];
+    char tempDir[TEST_DIR_SIZE];
+    if (!MakeTempDir(tempDir, sizeof(tempDir), "purpletilemap")) return NULL;
     snprintf(path, sizeof(path), "%s/test.map", tempDir);
     FILE *fp = fopen(path, "w");
     if (!fp) return NULL;
@@ -709,10 +828,9 @@ void test_FindItemAt_NullMapReturnsNull(void) {
 // ==================== Dialogue Tests ====================
 
 static const char* WriteTempDialogueFile(const char *content) {
-    static char path[160];
-    char tempDir[64];
-    snprintf(tempDir, sizeof(tempDir), "/tmp/purpledialogueXXXXXX");
-    if (!MakeTempDir(tempDir)) return NULL;
+    static char path[TEST_PATH_SIZE];
+    char tempDir[TEST_DIR_SIZE];
+    if (!MakeTempDir(tempDir, sizeof(tempDir), "purpledialogue")) return NULL;
     snprintf(path, sizeof(path), "%s/test.txt", tempDir);
     FILE *fp = fopen(path, "w");
     if (!fp) return NULL;
@@ -827,12 +945,11 @@ void test_AddSaveGameItem_NullNameDoesNotCrash(void) {
 }
 
 void test_LoadSaveGame_NoFileReturnsEmpty(void) {
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
+    char tempHome[TEST_DIR_SIZE];
+    if (!MakeTempDir(tempHome, sizeof(tempHome), "purpletest")) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
+    TestSetEnv("HOME", tempHome);  // restored by tearDown
 
     SaveGame save;
     LoadSaveGame(&save);
@@ -842,12 +959,11 @@ void test_LoadSaveGame_NoFileReturnsEmpty(void) {
 }
 
 void test_SaveAndLoadSaveGame_RoundTrips(void) {
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
+    char tempHome[TEST_DIR_SIZE];
+    if (!MakeTempDir(tempHome, sizeof(tempHome), "purpletest")) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
+    TestSetEnv("HOME", tempHome);  // restored by tearDown
 
     SaveGame save = {0};
     snprintf(save.mapPath, sizeof(save.mapPath), "maps/room1.map");
@@ -892,17 +1008,16 @@ void test_AddSaveGameItem_IgnoresWhenFull(void) {
 }
 
 void test_LoadSaveGame_SkipsMalformedItemLine(void) {
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
+    char tempHome[TEST_DIR_SIZE];
+    if (!MakeTempDir(tempHome, sizeof(tempHome), "purpletest")) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
+    TestSetEnv("HOME", tempHome);  // restored by tearDown
 
-    char purpleDir[128];
+    char purpleDir[TEST_SUBDIR_SIZE];
     snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
-    mkdir(purpleDir, 0700);
-    char savePath[160];
+    TestMkdir(purpleDir);
+    char savePath[TEST_PATH_SIZE];
     snprintf(savePath, sizeof(savePath), "%s/save.txt", purpleDir);
     FILE *fp = fopen(savePath, "w");
     TEST_ASSERT_NOT_NULL(fp);
@@ -920,17 +1035,16 @@ void test_LoadSaveGame_SkipsMalformedItemLine(void) {
 }
 
 void test_LoadSaveGame_MalformedFirstLineMeansNoSave(void) {
-    char tempHome[64];
-    snprintf(tempHome, sizeof(tempHome), "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) {
+    char tempHome[TEST_DIR_SIZE];
+    if (!MakeTempDir(tempHome, sizeof(tempHome), "purpletest")) {
         TEST_IGNORE_MESSAGE("Failed to create temp directory");
     }
-    setenv("HOME", tempHome, 1);  // restored by tearDown
+    TestSetEnv("HOME", tempHome);  // restored by tearDown
 
-    char purpleDir[128];
+    char purpleDir[TEST_SUBDIR_SIZE];
     snprintf(purpleDir, sizeof(purpleDir), "%s/.purple", tempHome);
-    mkdir(purpleDir, 0700);
-    char savePath[160];
+    TestMkdir(purpleDir);
+    char savePath[TEST_PATH_SIZE];
     snprintf(savePath, sizeof(savePath), "%s/save.txt", purpleDir);
     FILE *fp = fopen(savePath, "w");
     TEST_ASSERT_NOT_NULL(fp);
@@ -1482,13 +1596,12 @@ void test_UpdateActorAnimation_PreExistingNonFiniteTimerSelfHeals(void) {
 // Point HOME at a fresh temp dir (restored by tearDown) and, if content is
 // non-NULL, write it as that HOME's save file. Returns 0 on setup failure.
 static int SetUpSaveHome(char *tempHome, size_t size, const char *content) {
-    snprintf(tempHome, size, "/tmp/purpletestXXXXXX");
-    if (!MakeTempDir(tempHome)) return 0;
-    setenv("HOME", tempHome, 1);
+    if (!MakeTempDir(tempHome, size, "purpletest")) return 0;
+    TestSetEnv("HOME", tempHome);
     if (!content) return 1;
-    char path[160];
+    char path[TEST_PATH_SIZE];
     snprintf(path, sizeof(path), "%s/.purple", tempHome);
-    mkdir(path, 0700);
+    TestMkdir(path);
     snprintf(path, sizeof(path), "%s/.purple/save.txt", tempHome);
     FILE *fp = fopen(path, "w");
     if (!fp) return 0;
@@ -1498,7 +1611,7 @@ static int SetUpSaveHome(char *tempHome, size_t size, const char *content) {
 }
 
 void test_LoadSaveGame_EmptyFileMeansNoSave(void) {
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), ""));
     SaveGame save;
     LoadSaveGame(&save);
@@ -1506,7 +1619,7 @@ void test_LoadSaveGame_EmptyFileMeansNoSave(void) {
 }
 
 void test_LoadSaveGame_RejectsNegativeSpawn(void) {
-    char home[64];
+    char home[TEST_DIR_SIZE];
     SaveGame save;
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/room1.map;-1;5\n"));
     LoadSaveGame(&save);
@@ -1518,7 +1631,7 @@ void test_LoadSaveGame_RejectsNegativeSpawn(void) {
 }
 
 void test_LoadSaveGame_RejectsEmptyMapPath(void) {
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), ";3;4\n"));
     SaveGame save;
     LoadSaveGame(&save);
@@ -1526,7 +1639,7 @@ void test_LoadSaveGame_RejectsEmptyMapPath(void) {
 }
 
 void test_LoadSaveGame_AcceptsCrlfLineEndings(void) {
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/room2.map;3;4\r\n5;Gem\r\n"));
     SaveGame save;
     LoadSaveGame(&save);
@@ -1537,7 +1650,7 @@ void test_LoadSaveGame_AcceptsCrlfLineEndings(void) {
 }
 
 void test_LoadSaveGame_SkipsNegativeItemIdAndEmptyName(void) {
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home),
                                    "maps/room1.map;1;1\n-3;Bad\n4;\n6;Good\n"));
     SaveGame save;
@@ -1553,7 +1666,7 @@ void test_LoadSaveGame_CapsItemsAtMax(void) {
         snprintf(line, sizeof(line), "%d;Item%d\n", i, i);
         strncat(content, line, sizeof(content) - strlen(content) - 1);
     }
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), content));
     SaveGame save;
     LoadSaveGame(&save);
@@ -1562,7 +1675,7 @@ void test_LoadSaveGame_CapsItemsAtMax(void) {
 }
 
 void test_SaveSaveGame_OverwritesExistingSave(void) {
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/old.map;1;1\n9;Old\n"));
     SaveGame save = {0};
     snprintf(save.mapPath, sizeof(save.mapPath), "maps/new.map");
@@ -1577,10 +1690,15 @@ void test_SaveSaveGame_OverwritesExistingSave(void) {
 }
 
 void test_SaveSaveGame_FailsGracefullyWhenDirUnwritable(void) {
+#ifdef _WIN32
+    // Windows ignores the read-only attribute on directories, so chmod
+    // can't make one unwritable (that would take an ACL).
+    TEST_IGNORE_MESSAGE("Windows can't make a directory unwritable with chmod");
+#else
     if (geteuid() == 0) {
         TEST_IGNORE_MESSAGE("Cannot test permission failure as root");
     }
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), NULL));
     TEST_ASSERT_EQUAL_INT(0, chmod(home, 0500));
 
@@ -1588,26 +1706,26 @@ void test_SaveSaveGame_FailsGracefullyWhenDirUnwritable(void) {
     snprintf(save.mapPath, sizeof(save.mapPath), "maps/room1.map");
     SaveSaveGame(&save);  // must not crash
 
-    char savePath[160];
+    char savePath[TEST_PATH_SIZE];
     snprintf(savePath, sizeof(savePath), "%s/.purple/save.txt", home);
     int written = file_exists(savePath);
     chmod(home, 0700);
     TEST_ASSERT_FALSE(written);
+#endif
 }
 
 void test_SaveAndLoadSaveGame_FallsBackToCwdWhenHomeUnset(void) {
-    char dir[64];
-    snprintf(dir, sizeof(dir), "/tmp/purpletestXXXXXX");
-    TEST_ASSERT_NOT_NULL(MakeTempDir(dir));
-    TEST_ASSERT_EQUAL_INT(0, chdir(dir));  // restored by tearDown
-    unsetenv("HOME");                      // restored by tearDown
+    char dir[TEST_DIR_SIZE];
+    TEST_ASSERT_NOT_NULL(MakeTempDir(dir, sizeof(dir), "purpletest"));
+    TEST_ASSERT_EQUAL_INT(0, TestChdir(dir));  // restored by tearDown
+    TestUnsetEnv("HOME");                      // restored by tearDown
 
     SaveGame save = {0};
     snprintf(save.mapPath, sizeof(save.mapPath), "maps/room2.map");
     save.spawnTileX = 7;
     SaveSaveGame(&save);
 
-    char cwdSave[128];
+    char cwdSave[TEST_PATH_SIZE];
     snprintf(cwdSave, sizeof(cwdSave), "%s/save.txt", dir);
     TEST_ASSERT_TRUE(file_exists(cwdSave));
 
@@ -1899,19 +2017,33 @@ void test_ReadLine_InvalidArgumentsReturnEof(void) {
 
 void test_GetDataFilePath_UsesHomeOrCwd(void) {
     char out[256];
-    setenv("HOME", "/some/home", 1);  // restored by tearDown
+    TestSetEnv("HOME", "/some/home");  // restored by tearDown
     TEST_ASSERT_EQUAL_STRING("/some/home/.purple/x.txt", GetDataFilePath(out, sizeof(out), "x.txt"));
-    setenv("HOME", "", 1);
+    TestSetEnv("HOME", "");
     TEST_ASSERT_EQUAL_STRING("x.txt", GetDataFilePath(out, sizeof(out), "x.txt"));
-    unsetenv("HOME");
+    TestUnsetEnv("HOME");
     TEST_ASSERT_EQUAL_STRING(".", GetDataDir());
 }
 
+#ifdef _WIN32
+void test_GetDataDir_PrefersAppDataOnWindows(void) {
+    // setUp cleared APPDATA (and tearDown restores it), so set it here.
+    TestSetEnv("HOME", "C:/home");               // restored by tearDown
+    TestSetEnv("APPDATA", "C:/Users/me/AppData"); // restored by tearDown
+    TEST_ASSERT_EQUAL_STRING("C:/Users/me/AppData/purple", GetDataDir());
+    char out[256];
+    TEST_ASSERT_EQUAL_STRING("C:/Users/me/AppData/purple/save.txt",
+                             GetDataFilePath(out, sizeof(out), "save.txt"));
+    // Without APPDATA, HOME is the fallback, as on other platforms.
+    TestUnsetEnv("APPDATA");
+    TEST_ASSERT_EQUAL_STRING("C:/home/.purple", GetDataDir());
+}
+#endif
+
 void test_AtomicWrite_ReplacesFileAndRemovesTemp(void) {
-    char dir[64];
-    snprintf(dir, sizeof(dir), "/tmp/purpletestXXXXXX");
-    TEST_ASSERT_NOT_NULL(MakeTempDir(dir));
-    char path[128], tmp[160];
+    char dir[TEST_DIR_SIZE];
+    TEST_ASSERT_NOT_NULL(MakeTempDir(dir, sizeof(dir), "purpletest"));
+    char path[TEST_PATH_SIZE], tmp[160];
     snprintf(path, sizeof(path), "%s/data.txt", dir);
     FILE *old = fopen(path, "w");
     TEST_ASSERT_NOT_NULL(old);
@@ -1939,12 +2071,11 @@ void test_AtomicWrite_ReplacesFileAndRemovesTemp(void) {
 void test_AtomicWrite_FailedCommitRemovesTempAndKeepsTarget(void) {
     // Renaming a file over a non-empty directory fails on every POSIX
     // system, which stands in for any commit-time failure.
-    char dir[64];
-    snprintf(dir, sizeof(dir), "/tmp/purpletestXXXXXX");
-    TEST_ASSERT_NOT_NULL(MakeTempDir(dir));
-    char target[128], inner[160], tmp[200];
+    char dir[TEST_DIR_SIZE];
+    TEST_ASSERT_NOT_NULL(MakeTempDir(dir, sizeof(dir), "purpletest"));
+    char target[TEST_SUBDIR_SIZE], inner[TEST_PATH_SIZE], tmp[TEST_PATH_SIZE];
     snprintf(target, sizeof(target), "%s/target", dir);
-    TEST_ASSERT_EQUAL_INT(0, mkdir(target, 0700));
+    TEST_ASSERT_EQUAL_INT(0, TestMkdir(target));
     snprintf(inner, sizeof(inner), "%s/keep", target);
     FILE *k = fopen(inner, "w");
     TEST_ASSERT_NOT_NULL(k);
@@ -2087,7 +2218,7 @@ void test_LoadSaveGame_RejectsMalformedFirstLineFields(void) {
         "maps/a.map;1\n",
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
-        char home[64];
+        char home[TEST_DIR_SIZE];
         TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), bad[i]));
         SaveGame save;
         LoadSaveGame(&save);
@@ -2101,7 +2232,7 @@ void test_LoadSaveGame_RejectsOversizedMapPath(void) {
     memset(path, 'm', SAVEGAME_MAP_PATH_LEN);
     path[SAVEGAME_MAP_PATH_LEN] = '\0';
     snprintf(content, sizeof(content), "%s;1;1\n", path);
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), content));
     SaveGame save;
     LoadSaveGame(&save);
@@ -2114,7 +2245,7 @@ void test_LoadSaveGame_SkipsOversizedOrExtraFieldItems(void) {
     longName[SAVEGAME_ITEM_NAME_LEN] = '\0';
     char content[256];
     snprintf(content, sizeof(content), "maps/a.map;1;1\n1;%s\n2;Gem;extra\n3;Ok\n", longName);
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), content));
     SaveGame save;
     LoadSaveGame(&save);
@@ -2129,7 +2260,7 @@ void test_LoadSaveGame_OverlongItemLineIsNotSplitIntoAnItem(void) {
     size_t len = strlen(content);
     memset(content + len, 'A', 253);
     strcpy(content + len + 253, "7;Evil\n");
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), content));
     SaveGame save;
     LoadSaveGame(&save);
@@ -2140,7 +2271,7 @@ void test_LoadSaveGame_OverlongItemLineIsNotSplitIntoAnItem(void) {
 void test_LoadSaveGame_RejectsEmbeddedCarriageReturns(void) {
     // Found by fuzz_savegame_load: a mid-line '\r' survived loading but made
     // the save unwritable. Loading now applies SaveSaveGame's own rule.
-    char home[64];
+    char home[TEST_DIR_SIZE];
     SaveGame save;
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/a\r.map;1;1\n"));
     LoadSaveGame(&save);
@@ -2169,7 +2300,7 @@ void test_AddSaveGameItem_RejectsUnstorableNamesAndIds(void) {
 }
 
 void test_SaveSaveGame_RefusesUnstorableMapPathKeepingOldSave(void) {
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/good.map;1;1\n"));
     SaveGame bad = {0};
     snprintf(bad.mapPath, sizeof(bad.mapPath), "maps/a;b.map");
@@ -2183,7 +2314,7 @@ void test_SaveSaveGame_RefusesUnstorableMapPathKeepingOldSave(void) {
 }
 
 void test_SaveSaveGame_SkipsUnstorableItemsAndLeavesNoTempFile(void) {
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), NULL));
     SaveGame save = {0};
     snprintf(save.mapPath, sizeof(save.mapPath), "maps/a.map");
@@ -2194,7 +2325,7 @@ void test_SaveSaveGame_SkipsUnstorableItemsAndLeavesNoTempFile(void) {
     snprintf(save.items[1].name, sizeof(save.items[1].name), "Good");
     SaveSaveGame(&save);
 
-    char tmpPath[160];
+    char tmpPath[TEST_PATH_SIZE];
     snprintf(tmpPath, sizeof(tmpPath), "%s/.purple/save.txt.tmp", home);
     TEST_ASSERT_FALSE(file_exists(tmpPath));
 
@@ -2205,7 +2336,7 @@ void test_SaveSaveGame_SkipsUnstorableItemsAndLeavesNoTempFile(void) {
 }
 
 void test_SaveSaveGame_RefusesCorruptItemCount(void) {
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/good.map;1;1\n"));
     SaveGame save = {0};
     snprintf(save.mapPath, sizeof(save.mapPath), "maps/other.map");
@@ -4229,10 +4360,9 @@ void test_EmitRainSplashes_FollowTheRain(void) {
 }
 
 void test_CommitAtomicWrite_SyncsAndReplaces(void) {
-    char dir[64];
-    snprintf(dir, sizeof(dir), "/tmp/purpletestXXXXXX");
-    TEST_ASSERT_NOT_NULL(MakeTempDir(dir));
-    char path[128], tmp[160];
+    char dir[TEST_DIR_SIZE];
+    TEST_ASSERT_NOT_NULL(MakeTempDir(dir, sizeof(dir), "purpletest"));
+    char path[TEST_PATH_SIZE], tmp[160];
     snprintf(path, sizeof(path), "%s/f.txt", dir);
     for (int round = 0; round < 2; ++round) {
         FILE *fp = BeginAtomicWrite(path, tmp, sizeof(tmp));
@@ -4518,7 +4648,7 @@ void test_CornerAssist_WorksHorizontallyAndIgnoresDiagonalsAndNull(void) {
 // ==================== Gold and shops ====================
 
 void test_SaveAndLoadSaveGame_RoundTripsGoldAndPotions(void) {
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), NULL));
     SaveGame save = {0};
     snprintf(save.mapPath, sizeof(save.mapPath), "maps/old_wood.map");
@@ -4538,7 +4668,7 @@ void test_SaveAndLoadSaveGame_RoundTripsGoldAndPotions(void) {
 }
 
 void test_LoadSaveGame_SaveFromBeforeGoldLoadsWithNoGold(void) {
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/town.map;27;12\n1;Rusty Key\n"));
     SaveGame save;
     LoadSaveGame(&save);
@@ -4559,7 +4689,7 @@ void test_LoadSaveGame_RejectsBadGoldOrPotions(void) {
         "maps/town.map;1;1;5;0;0\n",      // a field too many
     };
     for (size_t i = 0; i < sizeof(firstLines) / sizeof(firstLines[0]); ++i) {
-        char home[64];
+        char home[TEST_DIR_SIZE];
         TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), firstLines[i]));
         SaveGame save;
         LoadSaveGame(&save);
@@ -4569,7 +4699,7 @@ void test_LoadSaveGame_RejectsBadGoldOrPotions(void) {
 }
 
 void test_LoadSaveGame_AcceptsGoldAndPotionsAtTheirCaps(void) {
-    char home[64];
+    char home[TEST_DIR_SIZE];
     char line[64];
     snprintf(line, sizeof(line), "maps/town.map;1;1;%d;%d\n", SAVEGAME_MAX_GOLD,
              SAVEGAME_MAX_POTIONS);
@@ -4581,7 +4711,7 @@ void test_LoadSaveGame_AcceptsGoldAndPotionsAtTheirCaps(void) {
 }
 
 void test_SaveSaveGame_RefusesOutOfRangeGold(void) {
-    char home[64];
+    char home[TEST_DIR_SIZE];
     TEST_ASSERT_TRUE(SetUpSaveHome(home, sizeof(home), "maps/town.map;1;1;10;0\n"));
     SaveGame save = {0};
     snprintf(save.mapPath, sizeof(save.mapPath), "maps/town.map");
@@ -5006,6 +5136,9 @@ int main(void) {
     RUN_TEST(test_ReadLine_LineExactlyFillingBufferFits);
     RUN_TEST(test_ReadLine_InvalidArgumentsReturnEof);
     RUN_TEST(test_GetDataFilePath_UsesHomeOrCwd);
+#ifdef _WIN32
+    RUN_TEST(test_GetDataDir_PrefersAppDataOnWindows);
+#endif
     RUN_TEST(test_AtomicWrite_ReplacesFileAndRemovesTemp);
     RUN_TEST(test_AtomicWrite_FailedCommitRemovesTempAndKeepsTarget);
     RUN_TEST(test_AtomicWrite_InvalidArguments);

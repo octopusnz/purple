@@ -97,8 +97,8 @@ case "$(uname -s)" in
             "${MINGW_PACKAGE_PREFIX}-ninja" \
             "${MINGW_PACKAGE_PREFIX}-cppcheck" >/dev/null
         # Static, so compile-windows.sh's -static main.exe needs no DLLs.
-        # (Unity isn't installed: the tests aren't ported to Windows yet.)
         build_raylib "$MINGW_PREFIX" OFF -G Ninja
+        install_unity "$MINGW_PREFIX"
         ;;
     MSYS*)
         echo "Run this from the MSYS2 UCRT64 shell, not the plain MSYS shell." >&2

@@ -1,5 +1,5 @@
-# Builds, tests and leak-checks the game on Linux and macOS, builds and
-# analyses it on Windows, and lints the scripts and this workflow. The
+# Builds, tests and leak-checks the game on Linux and macOS, builds, tests
+# and analyses it on Windows, and lints the scripts and this workflow. The
 # steps call the same build scripts used locally, so a failure here can be
 # reproduced with the same command.
 name: CI
@@ -101,10 +101,9 @@ jobs:
           path: logs/
           if-no-files-found: ignore
 
-  # The tests and leak checks aren't ported to Windows yet, so this job
-  # builds the game and runs the strict-warnings + analyzer debug build.
+  # Leak checks aren't ported to Windows yet; everything else runs.
   windows:
-    name: Windows (build, analysis)
+    name: Windows (build, tests, analysis)
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:
@@ -124,6 +123,9 @@ jobs:
 
       - name: Production build
         run: ./compile-windows.sh
+
+      - name: Unit tests
+        run: ./compile-windows.sh --test
 
       - name: Debug build and static analysis
         run: ./compile-windows.sh --debug

@@ -25,11 +25,12 @@ the shops, with progress saved automatically.
   - **Windows** (early support): use `compile-windows.sh` from the **MSYS2 UCRT64**
     shell, with MinGW-w64 GCC. Install [MSYS2](https://www.msys2.org/), open "MSYS2
     UCRT64", and run `tools/ci/install-deps.sh` to install GCC, CMake, cppcheck and
-    raylib. It supports the production build (`build/main.exe`, self-contained) and
-    `--debug` (strict warnings, GCC's analyzer and cppcheck). The unit tests, leak
-    checks and fuzzers aren't ported yet, since the tests use POSIX-only APIs. Saves go
-    to `%APPDATA%\purple`. To cross-compile from Linux or macOS, set
-    `CC=x86_64-w64-mingw32-gcc` and `RAYLIB_PREFIX` to a Windows build of raylib.
+    raylib. It supports the production build (`build/main.exe`, self-contained),
+    `--test` (the unit tests) and `--debug` (strict warnings, GCC's analyzer and
+    cppcheck). Leak checks and fuzzers aren't ported yet. Saves go to
+    `%APPDATA%\purple`. To cross-compile from Linux or macOS, set
+    `CC=x86_64-w64-mingw32-gcc` and `RAYLIB_PREFIX` to a Windows build of raylib (with
+    Unity in its `include/unity`); `TEST_RUNNER=wine` runs the cross-built tests.
 
 ## Building
 
@@ -76,7 +77,7 @@ to pick one yourself. The report is saved under `logs/leaks_*.log`.
 Every push to `main` and every pull request runs [.github/workflows/ci.yml](.github/workflows/ci.yml):
 a lint job (shellcheck, actionlint, the Python map generator), then the production
 build, unit tests and leak checks on Linux (Valgrind and LeakSanitizer) and macOS
-(`leaks`), and the production and debug (analysis) builds on Windows. `tools/ci/install-deps.sh` installs the pinned raylib and Unity versions
+(`leaks`), and the production build, unit tests and debug (analysis) build on Windows. `tools/ci/install-deps.sh` installs the pinned raylib and Unity versions
 on a fresh machine.
 
 To check workflow changes before pushing them (`brew install actionlint act`, with
@@ -287,7 +288,7 @@ purple/
 ├── resource.c/h             # Resource file discovery with fallback paths
 ├── compile.sh               # Linux build script (production/debug/test/leaks/fuzz modes)
 ├── compile-mac.sh           # macOS (Homebrew) build script, same modes
-├── compile-windows.sh       # Windows (MSYS2 UCRT64) build script: production and debug
+├── compile-windows.sh       # Windows (MSYS2 UCRT64) build script: production, test, debug
 ├── .clang-tidy              # clang-tidy checks and the project headers it lints
 ├── .github/workflows/ci.yml  # CI: lint, then build/test/leak-check on Linux and macOS
 ├── tools/ci/install-deps.sh # Installs the toolchain, raylib and Unity on a fresh machine (CI)
