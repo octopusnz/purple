@@ -2707,23 +2707,24 @@ void test_PlayerCombatMovement_KnockbackThenSwingThenInput(void) {
     PlayerCombat pc;
     InitPlayerCombat(&pc);
     float dx, dy;
-    PlayerCombatMovement(&pc, 3.0f, 0.0f, &dx, &dy);
-    TEST_ASSERT_EQUAL_FLOAT(3.0f, dx);
+    const float dt = 1.0f / 60.0f;
+    PlayerCombatMovement(&pc, PLAYER_SPEED, 0.0f, dt, &dx, &dy);
+    TEST_ASSERT_EQUAL_FLOAT(PLAYER_SPEED * dt, dx);
 
     TryStartAttack(&pc);
-    PlayerCombatMovement(&pc, 3.0f, 0.0f, &dx, &dy);
+    PlayerCombatMovement(&pc, PLAYER_SPEED, 0.0f, dt, &dx, &dy);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, dx);  // rooted while swinging
     TEST_ASSERT_EQUAL_FLOAT(0.0f, dy);
 
     DamagePlayer(&pc, 1, (Vector2){0.0f, -1.0f});
-    PlayerCombatMovement(&pc, 3.0f, 0.0f, &dx, &dy);
+    PlayerCombatMovement(&pc, PLAYER_SPEED, 0.0f, dt, &dx, &dy);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, dx);  // knockback overrides even a swing
-    TEST_ASSERT_EQUAL_FLOAT(-KNOCKBACK_SPEED, dy);
+    TEST_ASSERT_EQUAL_FLOAT(-KNOCKBACK_SPEED * dt, dy);
 
-    PlayerCombatMovement(NULL, 1.0f, 2.0f, &dx, &dy);
-    TEST_ASSERT_EQUAL_FLOAT(1.0f, dx);
-    TEST_ASSERT_EQUAL_FLOAT(2.0f, dy);
-    PlayerCombatMovement(&pc, 1.0f, 2.0f, NULL, &dy);  // must not crash
+    PlayerCombatMovement(NULL, 60.0f, 120.0f, 0.5f * MAX_FRAME_TIME, &dx, &dy);
+    TEST_ASSERT_EQUAL_FLOAT(60.0f * 0.5f * MAX_FRAME_TIME, dx);
+    TEST_ASSERT_EQUAL_FLOAT(120.0f * 0.5f * MAX_FRAME_TIME, dy);
+    PlayerCombatMovement(&pc, 1.0f, 2.0f, dt, NULL, &dy);  // must not crash
 }
 
 void test_DamagePlayer_InvulnerabilityAndDefeat(void) {
@@ -2790,7 +2791,7 @@ void test_UpdateEnemy_ChasesNearbyPlayerAlongDominantAxis(void) {
     float startX = e.actor.position.x;
     float startY = e.actor.position.y;
     UpdateEnemy(&e, &player, &map, NULL, 0, 1.0f / 60.0f);
-    TEST_ASSERT_EQUAL_FLOAT(startX + SLIME_CHASE_SPEED, e.actor.position.x);
+    TEST_ASSERT_EQUAL_FLOAT(startX + SLIME_CHASE_SPEED / 60.0f, e.actor.position.x);
     TEST_ASSERT_EQUAL_FLOAT(startY, e.actor.position.y);
     TEST_ASSERT_EQUAL_INT(DIR_RIGHT, e.actor.facing);
 }
@@ -2825,7 +2826,7 @@ void test_UpdateEnemy_KnockbackThenRecovers(void) {
     HitEnemy(&e, 1, (Vector2){0.0f, 1.0f});
     float startY = e.actor.position.y;
     UpdateEnemy(&e, &far, &map, NULL, 0, 1.0f / 60.0f);
-    TEST_ASSERT_EQUAL_FLOAT(startY + KNOCKBACK_SPEED, e.actor.position.y);
+    TEST_ASSERT_EQUAL_FLOAT(startY + KNOCKBACK_SPEED / 60.0f, e.actor.position.y);
     for (int i = 0; i < 60; ++i) UpdateEnemy(&e, &far, &map, NULL, 0, 1.0f / 60.0f);
     TEST_ASSERT_EQUAL_FLOAT(0.0f, e.hurtTimer);
     TEST_ASSERT_TRUE(HitEnemy(&e, 1, (Vector2){0.0f, 1.0f}));  // hittable again
@@ -2971,7 +2972,7 @@ void test_UpdateEnemy_SlidesAroundWallWhileChasing(void) {
     float startY = e.actor.position.y;
     UpdateEnemy(&e, &player, &map, NULL, 0, 1.0f / 60.0f);
     TEST_ASSERT_EQUAL_FLOAT(startX, e.actor.position.x);
-    TEST_ASSERT_EQUAL_FLOAT(startY + SLIME_CHASE_SPEED, e.actor.position.y);
+    TEST_ASSERT_EQUAL_FLOAT(startY + SLIME_CHASE_SPEED / 60.0f, e.actor.position.y);
     TEST_ASSERT_EQUAL_INT(DIR_RIGHT, e.actor.facing);  // still facing its target
 }
 
@@ -2986,6 +2987,97 @@ void test_UpdateEnemy_NoSlideWhenPlayerIsDirectlyBehindWall(void) {
     float startY = e.actor.position.y;
     UpdateEnemy(&e, &player, &map, NULL, 0, 1.0f / 60.0f);
     TEST_ASSERT_EQUAL_FLOAT(startY, e.actor.position.y);
+}
+
+void test_ClampFrameTime_CapsAndRejectsBadValues(void) {
+    TEST_ASSERT_EQUAL_FLOAT(1.0f / 60.0f, ClampFrameTime(1.0f / 60.0f));
+    TEST_ASSERT_EQUAL_FLOAT(MAX_FRAME_TIME, ClampFrameTime(2.0f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, ClampFrameTime(-1.0f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, ClampFrameTime(NAN));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, ClampFrameTime(INFINITY));
+}
+
+void test_Speeds_NoFrameStepCanSkipAWall(void) {
+    // MoveActor only checks where a step lands, so a step longer than an
+    // actor or a tile could hop over a wall. The clamped frame time keeps
+    // every speed's longest step well short of both.
+    const float speeds[] = { PLAYER_SPEED, KNOCKBACK_SPEED, SLIME_CHASE_SPEED,
+                             SLIME_WANDER_SPEED };
+    for (size_t i = 0; i < sizeof(speeds) / sizeof(speeds[0]); ++i) {
+        TEST_ASSERT_TRUE(speeds[i] * MAX_FRAME_TIME < PLAYER_SIZE);
+        TEST_ASSERT_TRUE(speeds[i] * MAX_FRAME_TIME < TILE_SIZE);
+    }
+}
+
+void test_Sword_CannotReachPastAWall(void) {
+    // ResolveSwordHits doesn't check walls because it doesn't need to: the
+    // blade is shorter than a wall tile is thick, and enemies never stand
+    // in solid tiles. A longer sword or smaller tiles would need a check.
+    TEST_ASSERT_TRUE(SWORD_REACH < TILE_SIZE);
+}
+
+void test_UpdateEnemy_SameDistanceAtAnyFrameRate(void) {
+    // Half a second of chasing covers the same ground at 60 and 30 FPS.
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    Actor player = ActorAtTile(6, 5, DIR_DOWN);
+    Enemy fast = SlimeAtTile(2, 5);
+    Enemy slow = fast;
+    for (int i = 0; i < 30; ++i) UpdateEnemy(&fast, &player, &map, NULL, 0, 1.0f / 60.0f);
+    for (int i = 0; i < 15; ++i) UpdateEnemy(&slow, &player, &map, NULL, 0, 1.0f / 30.0f);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, SLIME_CHASE_SPEED * 0.5f,
+                             fast.actor.position.x - TileSpawnPosition(2, 5).x);
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, fast.actor.position.x, slow.actor.position.x);
+}
+
+void test_UpdateEnemy_HugeFrameTimeCannotCrossAWall(void) {
+    // Knocked back toward a one-tile wall during a 10-second hitch, the
+    // slime still ends up on its own side.
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    for (int y = 0; y < 12; ++y) map.collision[y][4] = 1;
+    Enemy e = SlimeAtTile(3, 5);
+    Actor far = ActorAtTile(200, 200, DIR_DOWN);
+    HitEnemy(&e, 1, (Vector2){1.0f, 0.0f});
+    for (int i = 0; i < 20; ++i) UpdateEnemy(&e, &far, &map, NULL, 0, 10.0f);
+    TEST_ASSERT_TRUE(e.actor.position.x + e.actor.width <= 4.0f * TILE_SIZE);
+}
+
+void test_UpdateEnemies_SlimesDontPileUp(void) {
+    // Two slimes chasing the same player along one row: the one behind is
+    // blocked by the one in front instead of merging into it -- which is
+    // what happens when they ignore each other.
+    TileMap map;
+    MakeOpenMap(&map, 16, 12);
+    Actor player = ActorAtTile(7, 5, DIR_DOWN);
+    Enemy apart[2] = { SlimeAtTile(4, 5), SlimeAtTile(3, 5) };
+    Enemy alone[2] = { apart[0], apart[1] };
+    int mergedAlone = 0;
+    for (int frame = 0; frame < 180; ++frame) {
+        UpdateEnemies(apart, 2, &player, &map, NULL, 0, 1.0f / 60.0f);
+        TEST_ASSERT_FALSE(BoxesOverlap(
+            (Rectangle){ apart[0].actor.position.x, apart[0].actor.position.y, PLAYER_SIZE, PLAYER_SIZE },
+            (Rectangle){ apart[1].actor.position.x, apart[1].actor.position.y, PLAYER_SIZE, PLAYER_SIZE }));
+        for (int i = 0; i < 2; ++i) UpdateEnemy(&alone[i], &player, &map, NULL, 0, 1.0f / 60.0f);
+        mergedAlone |= BoxesOverlap(
+            (Rectangle){ alone[0].actor.position.x, alone[0].actor.position.y, PLAYER_SIZE, PLAYER_SIZE },
+            (Rectangle){ alone[1].actor.position.x, alone[1].actor.position.y, PLAYER_SIZE, PLAYER_SIZE });
+    }
+    TEST_ASSERT_TRUE(mergedAlone);
+}
+
+void test_UpdateEnemies_DefeatedSlimesDontBlock(void) {
+    TileMap map;
+    MakeOpenMap(&map, 16, 12);
+    Actor player = ActorAtTile(7, 5, DIR_DOWN);
+    Enemy enemies[2] = { SlimeAtTile(4, 5), SlimeAtTile(3, 5) };
+    enemies[0].health = 0;  // lying right in the live one's path
+    float startX = enemies[1].actor.position.x;
+    for (int frame = 0; frame < 60; ++frame) {
+        UpdateEnemies(enemies, 2, &player, &map, NULL, 0, 1.0f / 60.0f);
+    }
+    TEST_ASSERT_TRUE(enemies[1].actor.position.x > startX + TILE_SIZE);
+    UpdateEnemies(NULL, 2, &player, &map, NULL, 0, 1.0f / 60.0f);  // must not crash
 }
 
 void test_CommitAtomicWrite_SyncsAndReplaces(void) {
@@ -3831,6 +3923,13 @@ int main(void) {
     RUN_TEST(test_VisibleTileRange_RejectsOffMapAndBadInput);
     RUN_TEST(test_UpdateEnemy_SlidesAroundWallWhileChasing);
     RUN_TEST(test_UpdateEnemy_NoSlideWhenPlayerIsDirectlyBehindWall);
+    RUN_TEST(test_ClampFrameTime_CapsAndRejectsBadValues);
+    RUN_TEST(test_Speeds_NoFrameStepCanSkipAWall);
+    RUN_TEST(test_Sword_CannotReachPastAWall);
+    RUN_TEST(test_UpdateEnemy_SameDistanceAtAnyFrameRate);
+    RUN_TEST(test_UpdateEnemy_HugeFrameTimeCannotCrossAWall);
+    RUN_TEST(test_UpdateEnemies_SlimesDontPileUp);
+    RUN_TEST(test_UpdateEnemies_DefeatedSlimesDontBlock);
     RUN_TEST(test_CommitAtomicWrite_SyncsAndReplaces);
     RUN_TEST(test_KenneySheets_LoadWithExpectedLayout);
     RUN_TEST(test_DecodeTileArt_MapsIdsToSheets);

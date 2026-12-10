@@ -16,9 +16,17 @@
 // Enemies can't hurt the player while being knocked back.
 #define ENEMY_KNOCKBACK_END (ENEMY_HURT_TIME - KNOCKBACK_TIME)
 
+// Timers take any finite, non-negative time as it comes; only movement is
+// clamped (see ClampFrameTime), since only a long step can skip a wall.
 static float SanitizeDelta(float deltaTime)
 {
     return (isfinite(deltaTime) && deltaTime > 0.0f) ? deltaTime : 0.0f;
+}
+
+float ClampFrameTime(float deltaTime)
+{
+    if (!isfinite(deltaTime) || deltaTime <= 0.0f) return 0.0f;
+    return (deltaTime > MAX_FRAME_TIME) ? MAX_FRAME_TIME : deltaTime;
 }
 
 static float Tick(float timer, float deltaTime)
@@ -98,16 +106,17 @@ Vector2 KnockbackDirection(Rectangle from, Rectangle to)
     return (Vector2){ 0.0f, dy > 0.0f ? 1.0f : -1.0f };
 }
 
-void PlayerCombatMovement(const PlayerCombat *pc, float inputDx, float inputDy,
-                          float *dx, float *dy)
+void PlayerCombatMovement(const PlayerCombat *pc, float inputVx, float inputVy,
+                          float deltaTime, float *dx, float *dy)
 {
     if (!dx || !dy) return;
-    *dx = inputDx;
-    *dy = inputDy;
+    float dt = ClampFrameTime(deltaTime);
+    *dx = inputVx * dt;
+    *dy = inputVy * dt;
     if (!pc) return;
     if (pc->knockbackTimer > 0.0f) {
-        *dx = pc->knockbackDir.x * KNOCKBACK_SPEED;
-        *dy = pc->knockbackDir.y * KNOCKBACK_SPEED;
+        *dx = pc->knockbackDir.x * KNOCKBACK_SPEED * dt;
+        *dy = pc->knockbackDir.y * KNOCKBACK_SPEED * dt;
     } else if (IsAttacking(pc)) {
         *dx = 0.0f;
         *dy = 0.0f;
@@ -206,6 +215,7 @@ void UpdateEnemy(Enemy *enemy, const Actor *player, const TileMap *map,
 {
     if (!IsEnemyAlive(enemy)) return;
     float dt = SanitizeDelta(deltaTime);
+    float moveDt = ClampFrameTime(deltaTime);  // movement only; see MAX_FRAME_TIME
     float dx = 0.0f;
     float dy = 0.0f;
     // While chasing: the other axis toward the player, tried if the direct
@@ -215,8 +225,8 @@ void UpdateEnemy(Enemy *enemy, const Actor *player, const TileMap *map,
 
     if (enemy->hurtTimer > 0.0f) {
         if (enemy->hurtTimer > ENEMY_KNOCKBACK_END) {
-            dx = enemy->knockbackDir.x * KNOCKBACK_SPEED;
-            dy = enemy->knockbackDir.y * KNOCKBACK_SPEED;
+            dx = enemy->knockbackDir.x * KNOCKBACK_SPEED * moveDt;
+            dy = enemy->knockbackDir.y * KNOCKBACK_SPEED * moveDt;
         }
         enemy->hurtTimer = Tick(enemy->hurtTimer, dt);
     } else {
@@ -229,8 +239,8 @@ void UpdateEnemy(Enemy *enemy, const Actor *player, const TileMap *map,
             float distSq = ox * ox + oy * oy;
             if (isfinite(distSq) && distSq <= SLIME_CHASE_RANGE * SLIME_CHASE_RANGE) {
                 Vector2 dir = KnockbackDirection(self, target);
-                dx = dir.x * SLIME_CHASE_SPEED;
-                dy = dir.y * SLIME_CHASE_SPEED;
+                dx = dir.x * SLIME_CHASE_SPEED * moveDt;
+                dy = dir.y * SLIME_CHASE_SPEED * moveDt;
                 enemy->actor.facing = DirectionOf(dir, enemy->actor.facing);
                 if (dir.x != 0.0f && oy != 0.0f) {
                     slideDir.y = (oy > 0.0f) ? 1.0f : -1.0f;
@@ -246,8 +256,8 @@ void UpdateEnemy(Enemy *enemy, const Actor *player, const TileMap *map,
             if (enemy->wanderMoving) {
                 int tx, ty;
                 FacingTileOffset(enemy->actor.facing, &tx, &ty);
-                dx = (float)tx * SLIME_WANDER_SPEED;
-                dy = (float)ty * SLIME_WANDER_SPEED;
+                dx = (float)tx * SLIME_WANDER_SPEED * moveDt;
+                dy = (float)ty * SLIME_WANDER_SPEED * moveDt;
             }
         }
     }
@@ -256,11 +266,32 @@ void UpdateEnemy(Enemy *enemy, const Actor *player, const TileMap *map,
     MoveActorWithBlockers(&enemy->actor, dx, dy, map, TILE_SIZE, blockers, blockerCount);
     if ((slideDir.x != 0.0f || slideDir.y != 0.0f) &&
         enemy->actor.position.x == before.x && enemy->actor.position.y == before.y) {
-        MoveActorWithBlockers(&enemy->actor, slideDir.x * SLIME_CHASE_SPEED,
-                              slideDir.y * SLIME_CHASE_SPEED, map, TILE_SIZE,
+        MoveActorWithBlockers(&enemy->actor, slideDir.x * SLIME_CHASE_SPEED * moveDt,
+                              slideDir.y * SLIME_CHASE_SPEED * moveDt, map, TILE_SIZE,
                               blockers, blockerCount);
     }
     UpdateActorAnimation(&enemy->actor, dx != 0.0f || dy != 0.0f, dt);
+}
+
+void UpdateEnemies(Enemy *enemies, int count, const Actor *player, const TileMap *map,
+                   const Rectangle *blockers, int blockerCount, float deltaTime)
+{
+    if (!enemies || count <= 0) return;
+    if (count > TILEMAP_MAX_ENEMIES) count = TILEMAP_MAX_ENEMIES;
+    if (!blockers || blockerCount < 0) blockerCount = 0;
+    if (blockerCount > TILEMAP_MAX_NPCS) blockerCount = TILEMAP_MAX_NPCS;
+
+    // The fixed blockers, then (rebuilt per enemy) every other live enemy
+    // where it stands now -- so each sees the ones already moved this frame.
+    Rectangle all[TILEMAP_MAX_NPCS + TILEMAP_MAX_ENEMIES];
+    for (int b = 0; b < blockerCount; ++b) all[b] = blockers[b];
+    for (int i = 0; i < count; ++i) {
+        int n = blockerCount;
+        for (int j = 0; j < count; ++j) {
+            if (j != i && IsEnemyAlive(&enemies[j])) all[n++] = ActorRect(&enemies[j].actor);
+        }
+        UpdateEnemy(&enemies[i], player, map, all, n, deltaTime);
+    }
 }
 
 int ResolveSwordHits(const PlayerCombat *pc, const Actor *player, Enemy *enemies, int count)

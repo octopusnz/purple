@@ -28,9 +28,9 @@
 #define CAMERA_ZOOM 2.0f
 #define VIEW_WIDTH ((int)((float)SCREEN_WIDTH / CAMERA_ZOOM))
 #define VIEW_HEIGHT ((int)((float)SCREEN_HEIGHT / CAMERA_ZOOM))
-#define PLAYER_SPEED 3.0f
 #define FADE_DURATION 0.25f
 #define KEY_INTERACT KEY_SPACE
+#define KEY_CANCEL KEY_ESCAPE
 #define KEY_ATTACK KEY_ONE
 #define KEY_POTION KEY_TWO
 #define FLASH_PERIOD 0.1f
@@ -68,7 +68,8 @@ typedef enum {
     STATE_EXPLORING,
     STATE_TRANSITIONING,
     STATE_DIALOGUE,
-    STATE_SHOP
+    STATE_SHOP,
+    STATE_CONFIRM_QUIT
 } GameState;
 
 // Draw sheet tile `index` into dest (top-left and size, world space),
@@ -325,7 +326,7 @@ static void DrawShopMenu(Font font, const Shop *shop, int selection, const SaveG
 
     float footerY = box.y + box.height - 60.0f;
     if (message[0]) DrawTextEx(font, message, (Vector2){box.x + 24.0f, footerY}, fontSize, 1, gold);
-    DrawTextEx(font, "UP/DOWN CHOOSE   SPACE BUY", (Vector2){box.x + 24.0f, footerY + 30.0f},
+    DrawTextEx(font, "UP/DOWN CHOOSE   SPACE BUY   ESC LEAVE", (Vector2){box.x + 24.0f, footerY + 30.0f},
                fontSize - 6.0f, 1, dim);
 }
 
@@ -383,6 +384,19 @@ static void DrawDialogueBox(Font font, const Dialogue *dialogue, int currentLine
                (float)(DIALOGUE_FONT_SIZE - 6), 1, (Color){180, 180, 200, 255});
 }
 
+// The "quit?" prompt Esc opens while exploring. Screen-space, like the
+// dialogue box.
+static void DrawQuitPrompt(Font font)
+{
+    const float fontSize = (float)DIALOGUE_FONT_SIZE;
+    Rectangle box = { 380.0f, 230.0f, (float)SCREEN_WIDTH - 760.0f, 120.0f };
+    DrawRectangleRounded(box, 0.1f, 8, (Color){10, 10, 25, 235});
+    DrawTextEx(font, "Quit the game?", (Vector2){box.x + 24.0f, box.y + 24.0f},
+               fontSize + 4.0f, 1, WHITE);
+    DrawTextEx(font, "Y QUIT   N KEEP PLAYING", (Vector2){box.x + 24.0f, box.y + 72.0f},
+               fontSize - 6.0f, 1, (Color){180, 180, 200, 255});
+}
+
 int main(void)
 {
     SetTraceLogLevel(LOG_WARNING);    // Suppress INFO messages from raylib init
@@ -392,6 +406,11 @@ int main(void)
     ChangeDirectory(GetApplicationDirectory());
     InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "Purple");
     SetTargetFPS(60);
+    // Esc closes menus and asks before quitting (see STATE_CONFIRM_QUIT)
+    // instead of raylib's default of quitting at once. Closing the window
+    // still quits.
+    SetExitKey(KEY_NULL);
+    int quitRequested = 0;
 
     SaveGame save;
     LoadSaveGame(&save);
@@ -500,10 +519,12 @@ int main(void)
     int lastTileY = spawnTileY;
 
     // Main game loop
-    while (!WindowShouldClose())
+    while (!WindowShouldClose() && !quitRequested)
     {
         if (gameState == STATE_EXPLORING) {
-            float frameTime = GetFrameTime();
+            // Clamped so a hitch slows the game down rather than letting
+            // anything jump (see MAX_FRAME_TIME).
+            float frameTime = ClampFrameTime(GetFrameTime());
             UpdatePlayerCombat(&playerCombat, frameTime);
 
             // Single-axis input, classic no-diagonal movement
@@ -532,7 +553,7 @@ int main(void)
             }
             float dx = 0.0f;
             float dy = 0.0f;
-            PlayerCombatMovement(&playerCombat, inputDx, inputDy, &dx, &dy);
+            PlayerCombatMovement(&playerCombat, inputDx, inputDy, frameTime, &dx, &dy);
 
             // NPCs are solid: the player walks around them, not through.
             Rectangle npcBoxes[TILEMAP_MAX_NPCS];
@@ -543,11 +564,9 @@ int main(void)
             MoveActorWithCornerAssist(&player, dx, dy, &map, TILE_SIZE, npcBoxes, npcActorCount);
             UpdateActorAnimation(&player, dx != 0.0f || dy != 0.0f, frameTime);
 
-            // Enemies move (NPCs block them too), then the sword and
-            // contact damage resolve against their new positions.
-            for (int i = 0; i < enemyCount; ++i) {
-                UpdateEnemy(&enemies[i], &player, &map, npcBoxes, npcActorCount, frameTime);
-            }
+            // Enemies move (NPCs and each other block them), then the sword
+            // and contact damage resolve against their new positions.
+            UpdateEnemies(enemies, enemyCount, &player, &map, npcBoxes, npcActorCount, frameTime);
             ResolveSwordHits(&playerCombat, &player, enemies, enemyCount);
             DropGoldFromDefeated(enemies, enemyCount, goldDrops, &goldDropCount, MAX_GOLD_DROPS);
             Rectangle playerBox = { player.position.x, player.position.y, player.width, player.height };
@@ -646,6 +665,19 @@ int main(void)
                     fadeTimer = 0.0f;
                 }
             }
+
+            // Last, so anything above that opened a message or started a
+            // warp this frame wins over the prompt.
+            if (gameState == STATE_EXPLORING && IsKeyPressed(KEY_CANCEL)) {
+                gameState = STATE_CONFIRM_QUIT;
+            }
+        } else if (gameState == STATE_CONFIRM_QUIT) {
+            // Everything is frozen while the prompt is up.
+            if (IsKeyPressed(KEY_Y)) {
+                quitRequested = 1;
+            } else if (IsKeyPressed(KEY_N) || IsKeyPressed(KEY_CANCEL)) {
+                gameState = STATE_EXPLORING;
+            }
         } else if (gameState == STATE_TRANSITIONING) {
             // Input/movement are frozen until the fade completes.
             fadeTimer += GetFrameTime();
@@ -694,7 +726,11 @@ int main(void)
             int rows = activeShop->wareCount + 1;
             if (IsKeyPressed(KEY_UP)) shopSelection = (shopSelection + rows - 1) % rows;
             if (IsKeyPressed(KEY_DOWN)) shopSelection = (shopSelection + 1) % rows;
-            if (IsKeyPressed(KEY_INTERACT)) {
+            if (IsKeyPressed(KEY_CANCEL)) {
+                // Same as choosing "Leave".
+                activeShop = NULL;
+                gameState = STATE_EXPLORING;
+            } else if (IsKeyPressed(KEY_INTERACT)) {
                 if (shopSelection >= activeShop->wareCount) {
                     activeShop = NULL;
                     gameState = STATE_EXPLORING;
@@ -709,9 +745,17 @@ int main(void)
                 }
             }
         } else {
-            // STATE_DIALOGUE: input/movement are frozen; advance or close on interact.
-            if (IsKeyPressed(KEY_INTERACT)) {
+            // STATE_DIALOGUE: input/movement are frozen; advance or close on
+            // interact. Cancel closes it at once and doesn't open a
+            // shopkeeper's shop, but a defeat still respawns.
+            int cancelled = IsKeyPressed(KEY_CANCEL);
+            if (cancelled) {
+                dialogueLine = activeDialogue.lineCount;
+                pendingShop = NULL;
+            } else if (IsKeyPressed(KEY_INTERACT)) {
                 dialogueLine++;
+            }
+            if (cancelled || IsKeyPressed(KEY_INTERACT)) {
                 if (dialogueLine >= activeDialogue.lineCount) {
                     gameState = STATE_EXPLORING;
                     if (pendingShop) {
@@ -780,6 +824,8 @@ int main(void)
             DrawDialogueBox(dialogueFont, &activeDialogue, dialogueLine);
         } else if (gameState == STATE_SHOP) {
             DrawShopMenu(dialogueFont, activeShop, shopSelection, &save, shopMessage);
+        } else if (gameState == STATE_CONFIRM_QUIT) {
+            DrawQuitPrompt(dialogueFont);
         }
 
         EndDrawing();

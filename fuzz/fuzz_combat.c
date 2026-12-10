@@ -41,6 +41,8 @@
          [SLIME_GOLD_MIN, SLIME_GOLD_MAX]; piles stay within MAX_GOLD_DROPS;
          every defeated enemy is looted unless the piles are full, and a
          live one never is
+     10. Two live enemies that didn't overlap at the start of a frame
+         don't overlap at its end (they block each other)
 ========================================================================= */
 
 #include <stdint.h>
@@ -163,10 +165,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         float inputDx = 0.0f, inputDy = 0.0f;
         Direction inputFacing = player.facing;
         switch (input & 7u) {
-            case 1: inputDy = 3.0f;  inputFacing = DIR_DOWN;  break;
-            case 2: inputDy = -3.0f; inputFacing = DIR_UP;    break;
-            case 3: inputDx = -3.0f; inputFacing = DIR_LEFT;  break;
-            case 4: inputDx = 3.0f;  inputFacing = DIR_RIGHT; break;
+            case 1: inputDy = PLAYER_SPEED;  inputFacing = DIR_DOWN;  break;
+            case 2: inputDy = -PLAYER_SPEED; inputFacing = DIR_UP;    break;
+            case 3: inputDx = -PLAYER_SPEED; inputFacing = DIR_LEFT;  break;
+            case 4: inputDx = PLAYER_SPEED;  inputFacing = DIR_RIGHT; break;
             default: break;
         }
         if (!IsAttacking(&pc) && pc.knockbackTimer <= 0.0f) player.facing = inputFacing;
@@ -176,11 +178,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             if (started && IsPlayerDefeated(&pc)) __builtin_trap();
         }
         float dx, dy;
-        PlayerCombatMovement(&pc, inputDx, inputDy, &dx, &dy);
+        // Unclamped dt on purpose: the combat functions must clamp
+        // movement themselves (main.c also clamps before calling them).
+        PlayerCombatMovement(&pc, inputDx, inputDy, dt, &dx, &dy);
         MoveActorWithBlockers(&player, dx, dy, &map, TILE_SIZE, &s_blocker, 1);
-        for (int i = 0; i < enemyCount; ++i) {
-            UpdateEnemy(&enemies[i], &player, &map, &s_blocker, 1, dt);
-        }
+        UpdateEnemies(enemies, enemyCount, &player, &map, &s_blocker, 1, dt);
         ResolveSwordHits(&pc, &player, enemies, enemyCount);
         DropGoldFromDefeated(enemies, enemyCount, drops, &dropCount, MAX_GOLD_DROPS);
         CollectGoldDrops(drops, &dropCount, Box(&player), &save);
@@ -241,6 +243,15 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             if (!BoxesOverlap(Box(&before[i].actor), s_blocker) &&
                 BoxesOverlap(Box(&e->actor), s_blocker)) {
                 __builtin_trap();
+            }
+            /* ----- Invariant 10 ----- */
+            for (int j = i + 1; j < enemyCount; ++j) {
+                if (!IsEnemyAlive(&before[i]) || !IsEnemyAlive(&before[j])) continue;
+                if (!IsEnemyAlive(e) || !IsEnemyAlive(&enemies[j])) continue;
+                if (!BoxesOverlap(Box(&before[i].actor), Box(&before[j].actor)) &&
+                    BoxesOverlap(Box(&e->actor), Box(&enemies[j].actor))) {
+                    __builtin_trap();
+                }
             }
         }
     }

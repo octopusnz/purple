@@ -88,9 +88,11 @@ After building, run the game:
 - **Space**: Interact with an NPC or sign you're facing, and advance/close dialogue
 - **1**: Swing your sword at whatever is in front of you
 - **2**: Drink a healing potion (only when hurt)
-- **Up/Down, Space** (in a shop): Choose a ware, buy it; choose "Leave" to close the shop
-- **Esc**: Quit the game at once (progress is saved, but health isn't). Esc doesn't close
-  a shop or dialogue; it quits
+- **Up/Down, Space** (in a shop): Choose a ware, buy it; choose "Leave" (or press Esc) to
+  close the shop
+- **Esc**: Close a shop or dialogue (a shopkeeper's shop then doesn't open). While
+  exploring, asks "Quit the game?": **Y** quits (progress is saved, health isn't), **N** or
+  Esc keeps playing. Closing the window also quits
 
 ## Gameplay
 
@@ -124,7 +126,8 @@ After building, run the game:
 - Press 1 to swing your sword. It hits anything just in front of you, and you stand
   still for the swing and a short cooldown after it
 - Slimes wander, chase you once you're within 5 tiles, and hurt you on contact. Two sword
-  hits defeat one; each hit knocks it back
+  hits defeat one; each hit knocks it back. Slimes block each other, so a pack spreads out
+  rather than piling into one
 - You have 6 health, shown as pips under the item count. Getting hit costs 1, knocks you
   back, and makes you invulnerable (flashing) for a second
 - At 0 health you're defeated: after the message you respawn at the room's entry point
@@ -134,7 +137,9 @@ After building, run the game:
 - The town and its buildings are peaceful. The road north of town leads to the Old Wood
   (`maps/old_wood.map`), a forest of clearings with eight slimes
 - Combat numbers (damage, speeds, timings, chase range) are constants at the top of
-  `combat.h`
+  `combat.h`. Speeds are pixels per second, so the game plays at the same pace at any frame
+  rate. A frame counts for at most 0.05 s (`MAX_FRAME_TIME`): below 20 FPS the game slows
+  down rather than letting anything jump through a wall
 - Each map places its enemies in an optional `ENEMIES` section at the end of the file, one
   `tileX,tileY,slime` line per enemy after a count (see `tilemap.h`)
 
@@ -231,12 +236,13 @@ purple/
 
 ### Unit Tests
 
-The project includes 267 unit tests covering:
+The project includes 274 unit tests covering:
 
 - Actor movement, tile collision resolution, corner assist through doorways, and
   walk-cycle animation
 - Combat: sword timing and reach, damage and invulnerability, knockback, enemy chasing and
-  wandering
+  wandering, slimes blocking each other, the same pace at any frame rate, and no step long
+  enough to skip a wall
 - Gold and shops: gold drops and pickup, the gold cap, buying (affordability, one-off
   wares, full potions/items), potions, and the steel sword's damage
 - Tile map parsing, including art ids, the optional `OVERLAY` grid, the `WARPS` (room
@@ -269,7 +275,7 @@ Seven libFuzzer targets provide coverage-guided testing:
 2. **fuzz_actor_animation**: Tests the walk-cycle animation state machine
 3. **fuzz_combat**: Plays fuzzer-chosen frames (movement, attacks, potions, odd frame
    times) against enemies and checks health, timers, knockback, gold drops and pickup,
-   and that nothing ends up in a wall
+   that nothing ends up in a wall, and that slimes never move into one another
 4. **fuzz_tilemap_parse**: Tests the tile map file parser (including the `OVERLAY`,
    `WARPS`, `NPCS`, `ITEMS`, and `ENEMIES` sections) against malformed input
 5. **fuzz_dialogue_parse**: Tests the dialogue script parser against malformed input

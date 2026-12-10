@@ -15,8 +15,15 @@
 #include "actor.h"
 #include "tilemap.h"
 
-// Movement speeds are pixels per frame (like main.c's PLAYER_SPEED, at the
-// 60 FPS target); durations are seconds.
+// Speeds are pixels per second and durations are seconds, so play runs at
+// the same pace whatever the frame rate. A frame counts for at most
+// MAX_FRAME_TIME: after a hitch (a dragged window, a slow frame) the game
+// slows down rather than jumping, so no step is long enough to skip
+// through a wall. (The movement functions clamp it themselves; timers
+// don't need to.) (the fastest, knockback, moves 18 px a frame at most --
+// under a tile and under an actor's size).
+#define MAX_FRAME_TIME 0.05f
+#define PLAYER_SPEED 180.0f
 #define PLAYER_MAX_HEALTH 6
 #define SWORD_DAMAGE 1
 #define SWORD_REACH 20.0f          // how far the blade extends past the player
@@ -25,12 +32,12 @@
 #define ATTACK_COOLDOWN 0.15f      // pause after a swing before the next one
 #define PLAYER_INVULN_TIME 1.0f    // immunity (and flashing) after being hit
 #define KNOCKBACK_TIME 0.15f
-#define KNOCKBACK_SPEED 6.0f
+#define KNOCKBACK_SPEED 360.0f
 
 #define SLIME_HEALTH 2
 #define SLIME_CONTACT_DAMAGE 1
-#define SLIME_WANDER_SPEED 0.75f
-#define SLIME_CHASE_SPEED 1.5f
+#define SLIME_WANDER_SPEED 45.0f
+#define SLIME_CHASE_SPEED 90.0f
 #define SLIME_CHASE_RANGE 160.0f   // 5 tiles: start chasing within this distance
 #define ENEMY_HURT_TIME 0.30f      // immunity after a hit; longer than a swing,
                                    // so one swing hits an enemy at most once
@@ -58,6 +65,10 @@ typedef struct {
     int looted;            // set once its gold has dropped (see economy.h)
 } Enemy;
 
+// deltaTime as one frame's worth of time: 0 for non-finite or negative
+// values, at most MAX_FRAME_TIME.
+float ClampFrameTime(float deltaTime);
+
 // Full health, no timers running, a SWORD_DAMAGE sword.
 void InitPlayerCombat(PlayerCombat *pc);
 
@@ -81,10 +92,11 @@ Rectangle SwordHitbox(const Actor *player);
 // or (0,0) if the centers coincide. Used as a knockback direction.
 Vector2 KnockbackDirection(Rectangle from, Rectangle to);
 
-// The player's movement this frame given the input movement: knockback
-// overrides input, and the player stands still while swinging.
-void PlayerCombatMovement(const PlayerCombat *pc, float inputDx, float inputDy,
-                          float *dx, float *dy);
+// The player's movement in pixels this frame, given the input velocity
+// (pixels per second) and the frame time (clamped by ClampFrameTime):
+// knockback overrides input, and the player stands still while swinging.
+void PlayerCombatMovement(const PlayerCombat *pc, float inputVx, float inputVy,
+                          float deltaTime, float *dx, float *dy);
 
 // Deal `amount` damage unless the player is invulnerable or already
 // defeated, then start invulnerability and knockback along knockbackDir.
@@ -115,9 +127,18 @@ int HitEnemy(Enemy *enemy, int amount, Vector2 knockbackDir);
 void UpdateEnemy(Enemy *enemy, const Actor *player, const TileMap *map,
                  const Rectangle *blockers, int blockerCount, float deltaTime);
 
+// UpdateEnemy for every enemy in turn, with each live enemy also blocking
+// the others, so enemies don't pile into one another. (Ones that already
+// overlap can still move apart; see MoveActorWithBlockers.) At most
+// TILEMAP_MAX_NPCS blockers and TILEMAP_MAX_ENEMIES enemies are used.
+void UpdateEnemies(Enemy *enemies, int count, const Actor *player, const TileMap *map,
+                   const Rectangle *blockers, int blockerCount, float deltaTime);
+
 // Hit every live enemy the player's sword overlaps (only while attacking)
 // for pc->swordDamage, knocking each away along the player's facing.
-// Returns the number hit.
+// Returns the number hit. The blade needs no wall check: SWORD_REACH is
+// shorter than a tile, and enemies never stand in solid tiles, so it can
+// never reach one on the far side of a wall.
 int ResolveSwordHits(const PlayerCombat *pc, const Actor *player, Enemy *enemies, int count);
 
 // Damage the player if any live enemy that isn't being knocked back
