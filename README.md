@@ -220,8 +220,9 @@ purple/
 │   ├── maps/                # Tile maps: the town, its buildings, the Old Wood, and a test fixture
 │   ├── dialogue/            # Dialogue scripts (custom text format)
 │   ├── kenney/              # Art: Kenney's Tiny Dungeon and Tiny Town sheets (CC0)
-│   ├── orbitron/            # Orbitron variable font and its license (OFL-LICENSE.txt)
+│   ├── orbitron/            # Orbitron variable font
 │   ├── KENNEY-LICENSE.txt   # Kenney art license (CC0)
+│   ├── OFL-LICENSE.txt      # Orbitron font license (SIL Open Font License)
 │   ├── RAY-LICENSE.txt      # Raylib license
 │   └── UNITY-LICENSE.txt    # Unity test framework license
 ├── build/                   # Compiled binaries and artifacts
@@ -324,5 +325,5 @@ Third-party licenses:
 
 - Raylib: [resources/RAY-LICENSE.txt](resources/RAY-LICENSE.txt)
 - Unity Test Framework: [resources/UNITY-LICENSE.txt](resources/UNITY-LICENSE.txt)
-- Orbitron Font: [resources/orbitron/OFL-LICENSE.txt](resources/orbitron/OFL-LICENSE.txt)
+- Orbitron Font: [resources/OFL-LICENSE.txt](resources/OFL-LICENSE.txt)
 - Kenney Art (Tiny Dungeon and Tiny Town, CC0): [resources/KENNEY-LICENSE.txt](resources/KENNEY-LICENSE.txt)
