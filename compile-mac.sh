@@ -553,8 +553,10 @@ elif [ "$TEST_MODE" = true ]; then
     echo ""
     echo "Running unit tests..."
     echo "===================="
-    ./build/test_runner
-    TEST_EXIT_CODE=$?
+    # Captured rather than left to `set -e`, which would end the script
+    # here and skip the failure message below.
+    TEST_EXIT_CODE=0
+    ./build/test_runner || TEST_EXIT_CODE=$?
     echo "===================="
     if [ $TEST_EXIT_CODE -eq 0 ]; then
         echo "All tests passed!"

@@ -183,7 +183,8 @@ FILE *BeginAtomicWrite(const char *path, char *tmpPath, size_t tmpSize)
     static const char suffix[] = ".tmp";
     size_t len = strlen(path);
     if (len >= tmpSize || tmpSize - len < sizeof(suffix)) return NULL;
-    memcpy(tmpPath, path, len);
+    // Terminated by the suffix copy on the next line, which includes '\0'.
+    memcpy(tmpPath, path, len);  // NOLINT(bugprone-not-null-terminated-result)
     memcpy(tmpPath + len, suffix, sizeof(suffix));
     return fopen(tmpPath, "w");
 }

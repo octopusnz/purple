@@ -20,5 +20,5 @@ Checks: >
 WarningsAsErrors: ''
 # Project headers to lint. clang-tidy sees headers by absolute path, so match
 # on the file name; add new headers here or their warnings stay suppressed.
-HeaderFilterRegex: '(^|/)(actor|dialogue|fileio|combat|game|resource|savegame|tilemap)\.h$'
+HeaderFilterRegex: '(^|/)(actor|combat|daynight|dialogue|economy|fileio|game|npc|particles|resource|savegame|tilemap|weather)\.h$'
 FormatStyle: none

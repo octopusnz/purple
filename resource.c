@@ -75,7 +75,8 @@ const char* FindResourceFile(const char *resourceSubpath)
     size_t dirLen = strlen(resourceDir);
     size_t subLen = strlen(resourceSubpath);
     if (dirLen >= sizeof(fullPath) || subLen >= sizeof(fullPath) - dirLen - 1) return "";
-    memcpy(fullPath, resourceDir, dirLen);
+    // Terminated by the last copy, which includes resourceSubpath's '\0'.
+    memcpy(fullPath, resourceDir, dirLen);  // NOLINT(bugprone-not-null-terminated-result)
     fullPath[dirLen] = '/';
     memcpy(fullPath + dirLen + 1, resourceSubpath, subLen + 1);
     return fullPath;

@@ -34,13 +34,19 @@ alias clang-tidy="$(find_tool clang-tidy)"
 # shellcheck disable=SC2139
 alias scan-build="$(find_tool scan-build)"
 
+# True if a controlling terminal is available. Without one (CI, IDE agents,
+# nohup), opening /dev/tty fails, and bash reports that failed redirection
+# before any 2>/dev/null on the same command takes effect.
+HAVE_TTY=false
+if { : >/dev/tty; } 2>/dev/null; then HAVE_TTY=true; fi
+
 # Cleanup handler: kill background fuzz progress indicator on any exit or interrupt
 FUZZ_PROGRESS_PID=""
 cleanup() {
     if [ -n "${FUZZ_PROGRESS_PID}" ]; then
         kill "${FUZZ_PROGRESS_PID}" 2>/dev/null || true
         wait "${FUZZ_PROGRESS_PID}" 2>/dev/null || true
-        printf '\r%-80s\r' '' >/dev/tty 2>/dev/null || true
+        if [ "$HAVE_TTY" = true ]; then printf '\r%-80s\r' '' >/dev/tty; fi
     fi
 }
 trap cleanup EXIT INT TERM
@@ -67,7 +73,7 @@ if [ $# -gt 0 ]; then
     elif [ "$1" = "--fuzz-long" ] || [ "$1" = "fuzz-long" ]; then
         FUZZ_MODE=true
         FUZZ_LONG_MODE=true
-        echo "Building coverage-guided FUZZ TESTING binaries (extended 168-minute run)..."
+        echo "Building coverage-guided FUZZ TESTING binaries (extended 84-minute run)..."
     elif [ "$1" = "--clean" ] || [ "$1" = "clean" ]; then
         echo "Cleaning binaries and object files..."
         if [ -d build ]; then
@@ -462,7 +468,16 @@ if [ "$DEBUG_MODE" = true ]; then
         echo "Valgrind Version: $(valgrind --version)"
         echo "Started: $(date)"
         echo ""
-        timeout 5 valgrind --leak-check=full -s --suppressions=valgrind.supp ./build/main-valgrind 2>&1 || true
+        # Valgrind runs the game many times slower than native: it can
+        # take ~20s just to get through GPU driver start-up, so give it
+        # long enough to reach the game loop. Being killed mid-frame leaves
+        # the GPU driver's memory "possibly lost" (tens of thousands of
+        # records), so, like tools/leakcheck.sh, only definite and indirect
+        # leaks count; invalid reads/writes and uninitialised use still do.
+        timeout 30 valgrind --leak-check=full -s \
+            --show-leak-kinds=definite,indirect \
+            --errors-for-leak-kinds=definite,indirect \
+            --suppressions=valgrind.supp ./build/main-valgrind 2>&1 || true
         echo ""
         echo "=== Analysis Complete ==="
     } > "$VALGRIND_LOG" 2>&1
@@ -494,8 +509,10 @@ elif [ "$TEST_MODE" = true ]; then
     echo ""
     echo "Running unit tests..."
     echo "===================="
-    ./build/test_runner
-    TEST_EXIT_CODE=$?
+    # Captured rather than left to `set -e`, which would end the script
+    # here and skip the failure message below.
+    TEST_EXIT_CODE=0
+    ./build/test_runner || TEST_EXIT_CODE=$?
     echo "===================="
     if [ $TEST_EXIT_CODE -eq 0 ]; then
         echo "All tests passed!"
