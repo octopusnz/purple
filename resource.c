@@ -9,6 +9,7 @@
 
 #include "resource.h"
 #include <stdio.h>
+#include <string.h>
 #include <sys/stat.h>
 
 #define MAX_PATH_LENGTH 512
@@ -67,7 +68,16 @@ const char* FindResourceFile(const char *resourceSubpath)
     static char fullPath[MAX_PATH_LENGTH];
     if (!resourceSubpath) return "./resources";
     const char *resourceDir = FindResourceDirectory();
-    snprintf(fullPath, sizeof(fullPath), "%s/%s", resourceDir, resourceSubpath);
+    // A path that doesn't fit would be cut short, and the shortened path
+    // could name a different file. Return "" instead: no file has that
+    // name, so the caller's load fails cleanly. Lengths are checked before
+    // anything is copied, so the copies below can't overflow.
+    size_t dirLen = strlen(resourceDir);
+    size_t subLen = strlen(resourceSubpath);
+    if (dirLen >= sizeof(fullPath) || subLen >= sizeof(fullPath) - dirLen - 1) return "";
+    memcpy(fullPath, resourceDir, dirLen);
+    fullPath[dirLen] = '/';
+    memcpy(fullPath + dirLen + 1, resourceSubpath, subLen + 1);
     return fullPath;
 }
 

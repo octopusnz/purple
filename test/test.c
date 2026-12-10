@@ -199,6 +199,20 @@ void test_FindResourceFile_NullSubpathDoesNotCrash(void) {
     TEST_ASSERT_NOT_NULL(path);
 }
 
+void test_FindResourceFile_OverlongPathIsEmptyNotTruncated(void) {
+    // A subpath that can't fit the 512-byte path buffer must not come back
+    // cut short (which could name a different file): it comes back "".
+    char longSubpath[600];
+    memset(longSubpath, 'a', sizeof(longSubpath) - 1);
+    longSubpath[sizeof(longSubpath) - 1] = '\0';
+    TEST_ASSERT_EQUAL_STRING("", FindResourceFile(longSubpath));
+
+    // One that fits comes back whole.
+    char expected[512];
+    snprintf(expected, sizeof(expected), "%s/maps/town.map", FindResourceDirectory());
+    TEST_ASSERT_EQUAL_STRING(expected, FindResourceFile("maps/town.map"));
+}
+
 void test_FindFontPath_ReturnsNonNull(void) {
     const char *path = FindFontPath();
     TEST_ASSERT_NOT_NULL(path);
@@ -3599,6 +3613,7 @@ int main(void) {
     RUN_TEST(test_FindResourceDirectory_IsValid);
     RUN_TEST(test_FindResourceFile_ReturnsNonNull);
     RUN_TEST(test_FindResourceFile_NullSubpathDoesNotCrash);
+    RUN_TEST(test_FindResourceFile_OverlongPathIsEmptyNotTruncated);
     RUN_TEST(test_FindFontPath_ReturnsNonNull);
     RUN_TEST(test_FindResourceDirectory_IsConsistent);
     RUN_TEST(test_FindResourceDirectory_FallsBackWhenNoneFound);

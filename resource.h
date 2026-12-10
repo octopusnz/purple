@@ -12,7 +12,9 @@
 
 // Find a resource file within the resources directory
 // Searches multiple possible locations for the resources folder
-// Returns a path to the resource file (caller should not free)
+// Returns a path to the resource file (caller should not free), or "" if
+// the full path wouldn't fit in the path buffer (never a truncated path,
+// which could name a different file)
 const char* FindResourceFile(const char *resourceSubpath);
 
 // Find the font file specifically

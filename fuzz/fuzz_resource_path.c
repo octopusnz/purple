@@ -10,7 +10,7 @@
     Exercises FindResourceFile and FindResourceDirectory in resource.c with
     arbitrary subpath strings:
       - Very long subpaths that exceed the 512-byte MAX_PATH_LENGTH buffer
-        (snprintf must truncate cleanly, not overflow)
+        (the result must be "", never a truncated path)
       - Paths containing special characters (spaces, '..', '/', null bytes)
       - Empty string subpath
       - NULL subpath (size == 0 special case) -- FindResourceFile(NULL) passes
@@ -22,6 +22,8 @@
       2. The returned string is null-terminated within MAX_PATH_LENGTH bytes
       3. FindResourceDirectory returns non-NULL
       4. FindFontPath returns non-NULL
+      5. The result is either exactly "<resource dir>/<subpath>" or ""
+         (only when that full path wouldn't fit) -- never truncated
 ========================================================================= */
 
 #include <stdint.h>
@@ -75,6 +77,19 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     /* ----- Invariant 3: FindResourceDirectory returns non-NULL ----- */
     const char *dir = FindResourceDirectory();
     if (dir == NULL) {
+        __builtin_trap();
+    }
+
+    /* ----- Invariant 5: the full path, or "" -- never a truncated one ----- */
+    size_t dir_len = strlen(dir);
+    size_t sub_len = strlen(subpath);
+    size_t full_len = dir_len + 1 + sub_len;
+    if (full_len < FUZZ_MAX_PATH_LEN) {
+        if (result_len != full_len || memcmp(result, dir, dir_len) != 0 ||
+            result[dir_len] != '/' || memcmp(result + dir_len + 1, subpath, sub_len) != 0) {
+            __builtin_trap();
+        }
+    } else if (result_len != 0) {
         __builtin_trap();
     }
 

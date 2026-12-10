@@ -231,7 +231,7 @@ purple/
 
 ### Unit Tests
 
-The project includes 266 unit tests covering:
+The project includes 267 unit tests covering:
 
 - Actor movement, tile collision resolution, corner assist through doorways, and
   walk-cycle animation
