@@ -133,27 +133,32 @@ mkdir -p build
 mkdir -p fuzz/corpus/
 mkdir -p logs
 
-if [ -f build/main ]; then
-    echo "Removing old production binary..."
-    rm build/main
+# Each mode removes only the binaries it's about to rebuild, so (say) a
+# test run doesn't delete the game a production build just made.
+if [ "$FUZZ_MODE" = false ] && [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ]; then
+    if [ -f build/main ]; then
+        echo "Removing old production binary..."
+        rm build/main
+    fi
 fi
 
-if [ -f build/main-asan ]; then
-    echo "Removing old ASAN binary..."
-    rm build/main-asan
-fi
-
-if [ -f build/main-valgrind ]; then
-    echo "Removing old Valgrind binary..."
-    rm build/main-valgrind
-fi
-if [ -f build/main-ubsan ]; then
-    echo "Removing old UBSan binary..."
-    rm build/main-ubsan
-fi
-if [ -f main-ubsan ]; then
-    echo "Removing old UBSan binary..."
-    rm main-ubsan
+if [ "$DEBUG_MODE" = true ]; then
+    if [ -f build/main-asan ]; then
+        echo "Removing old ASAN binary..."
+        rm build/main-asan
+    fi
+    if [ -f build/main-valgrind ]; then
+        echo "Removing old Valgrind binary..."
+        rm build/main-valgrind
+    fi
+    if [ -f build/main-ubsan ]; then
+        echo "Removing old UBSan binary..."
+        rm build/main-ubsan
+    fi
+    if [ -f main-ubsan ]; then
+        echo "Removing old UBSan binary..."
+        rm main-ubsan
+    fi
 fi
 
 # Function to format elapsed time (shows ms if < 1s, otherwise seconds)
