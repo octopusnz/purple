@@ -40,7 +40,7 @@
 #define HUD_FONT_SIZE 18
 
 // Art: Kenney's Tiny Dungeon and Tiny Town sheets (CC0, see
-// resources/kenney/LICENSE.txt): 12 columns of 16x16 tiles, no spacing,
+// resources/KENNEY-LICENSE.txt): 12 columns of 16x16 tiles, no spacing,
 // drawn at 2x so one sheet tile fills one TILE_SIZE map tile. Indices are
 // row * 12 + column.
 #define SHEET_TILE 16.0f

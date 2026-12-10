@@ -3151,7 +3151,7 @@ void test_KenneySheets_LoadWithExpectedLayout(void) {
         UnloadImage(img);
     }
     char license[512];
-    snprintf(license, sizeof(license), "%s/kenney/LICENSE.txt", find_resource_directory());
+    snprintf(license, sizeof(license), "%s/KENNEY-LICENSE.txt", find_resource_directory());
     TEST_ASSERT_TRUE(file_exists(license));
 }
 

@@ -221,6 +221,7 @@ purple/
 │   ├── dialogue/            # Dialogue scripts (custom text format)
 │   ├── kenney/              # Art: Kenney's Tiny Dungeon and Tiny Town sheets (CC0)
 │   ├── orbitron/            # Orbitron variable font and its license (OFL-LICENSE.txt)
+│   ├── KENNEY-LICENSE.txt   # Kenney art license (CC0)
 │   ├── RAY-LICENSE.txt      # Raylib license
 │   └── UNITY-LICENSE.txt    # Unity test framework license
 ├── build/                   # Compiled binaries and artifacts
@@ -324,4 +325,4 @@ Third-party licenses:
 - Raylib: [resources/RAY-LICENSE.txt](resources/RAY-LICENSE.txt)
 - Unity Test Framework: [resources/UNITY-LICENSE.txt](resources/UNITY-LICENSE.txt)
 - Orbitron Font: [resources/orbitron/OFL-LICENSE.txt](resources/orbitron/OFL-LICENSE.txt)
-- Kenney art (CC0, credit appreciated but not required): [resources/kenney/LICENSE.txt](resources/kenney/LICENSE.txt)
+- Kenney Art (Tiny Dungeon and Tiny Town, CC0): [resources/KENNEY-LICENSE.txt](resources/KENNEY-LICENSE.txt)
