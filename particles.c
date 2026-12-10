@@ -53,6 +53,7 @@ void InitParticles(ParticleSystem *ps, unsigned int seed)
     ps->count = 0;
     ps->rng = seed | 1u;
     ps->dustTimer = 0.0f;
+    ps->splashCarry = 0.0f;
 }
 
 void ClearParticles(ParticleSystem *ps)
@@ -60,6 +61,7 @@ void ClearParticles(ParticleSystem *ps)
     if (!ps) return;
     ps->count = 0;
     ps->dustTimer = 0.0f;
+    ps->splashCarry = 0.0f;
 }
 
 int EmitParticle(ParticleSystem *ps, ParticleKind kind, Vector2 position, Vector2 velocity,
@@ -112,6 +114,31 @@ void EmitFootDust(ParticleSystem *ps, const Actor *actor, int moving, float delt
                      actor->position.y + actor->height - 2.0f };
     Vector2 drift = { RandomRange(ps, -6.0f, 6.0f), RandomRange(ps, -10.0f, -4.0f) };
     EmitParticle(ps, PARTICLE_DUST, feet, drift, 0.45f);
+}
+
+void EmitRainSplashes(ParticleSystem *ps, Rectangle view, float rain, float deltaTime)
+{
+    if (!ps) return;
+    if (!isfinite(rain) || rain <= 0.0f || !isfinite(view.x) || !isfinite(view.y) ||
+        !isfinite(view.width) || !isfinite(view.height) || view.width <= 0.0f || view.height <= 0.0f) {
+        ps->splashCarry = 0.0f;
+        return;
+    }
+    if (rain > 1.0f) rain = 1.0f;
+    float dt = (isfinite(deltaTime) && deltaTime > 0.0f) ? deltaTime : 0.0f;
+    // A frame owes rate * dt splashes; the fraction left over carries to
+    // the next frame, so light rain still splashes now and then. At most a
+    // second's worth, so one long frame can't flood the system.
+    float owed = ps->splashCarry + RAIN_SPLASH_RATE * rain * dt;
+    if (owed > RAIN_SPLASH_RATE) owed = RAIN_SPLASH_RATE;
+    if (ps->rng == 0u) ps->rng = 1u;
+    while (owed >= 1.0f) {
+        owed -= 1.0f;
+        Vector2 at = { RandomRange(ps, view.x, view.x + view.width),
+                       RandomRange(ps, view.y, view.y + view.height) };
+        EmitParticle(ps, PARTICLE_SPLASH, at, (Vector2){ 0.0f, 0.0f }, RAIN_SPLASH_LIFE);
+    }
+    ps->splashCarry = owed;
 }
 
 int AmbientTarget(AmbientKind kind)
@@ -222,6 +249,8 @@ void UpdateParticles(ParticleSystem *ps, float deltaTime)
             case PARTICLE_MOTE:
                 p->velocity.x = 2.0f * sinf(p->age * 0.8f + p->phase);
                 break;
+            case PARTICLE_SPLASH:
+                break;  // stays where it landed
         }
         p->position.x += p->velocity.x * dt;
         p->position.y += p->velocity.y * dt;

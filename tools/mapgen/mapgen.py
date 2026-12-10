@@ -165,6 +165,7 @@ class Builder:
         self.items = []
         self.enemies = []
         self.ambient = None  # an AMBIENT kind name, or None for none
+        self.outdoors = False  # under the sky: the weather shows here
 
     def set(self, x, y, ground=None, overlay=None, solid=None):
         if ground is not None:
@@ -192,6 +193,8 @@ class Builder:
             parts += [f"{x},{y},{kind}" for x, y, kind in self.enemies]
         if self.ambient:
             parts += ["AMBIENT", self.ambient]
+        if self.outdoors:
+            parts += ["OUTDOORS"]
         with open(path, "w", newline="\n") as f:
             f.write("\n".join(parts) + "\n")
 
@@ -201,6 +204,7 @@ class Builder:
 def build_town(spec):
     grid = Grid(spec["terrain"])
     b = Builder(grid.w, grid.h)
+    b.outdoors = True  # terrain maps are out under the sky
     is_road = lambda c: c in "#"
     is_fence = lambda c: c == "F"
 

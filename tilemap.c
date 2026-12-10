@@ -387,6 +387,12 @@ int LoadTileMap(TileMap *map, const char *path)
         }
         result = ReadLineSkippingBlank(fp, line, sizeof(line));
     }
+    // Optional OUTDOORS marker, last of all.
+    int outdoors = 0;
+    if (result == READLINE_OK && strcmp(line, "OUTDOORS") == 0) {
+        outdoors = 1;
+        result = ReadLineSkippingBlank(fp, line, sizeof(line));
+    }
     // Nothing but blank lines may follow the last section.
     if (result != READLINE_EOF) {
         fclose(fp);
@@ -402,6 +408,7 @@ int LoadTileMap(TileMap *map, const char *path)
     map->itemCount = itemCount;
     map->enemyCount = enemyCount;
     map->ambient = ambient;
+    map->outdoors = outdoors;
     return 1;
 }
 

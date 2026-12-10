@@ -25,7 +25,7 @@
                 walls are skipped by SpawnEnemies)
       then 2 bytes per frame: input (bits 0-2: direction, 0 = none,
                 1-4 = down/up/left/right; bit 3: attack; bit 4: drink
-                a potion), delta time
+                a potion; bit 5: jump to the next weather), delta time
                 (255 = NaN, 254 = +Inf, 253 = -1, else byte/1000 seconds)
 
     Invariants asserted after every frame:
@@ -51,6 +51,9 @@
          or another NPC it wasn't already touching
      12. Particles stay within MAX_PARTICLES, finite, younger than their
          life, with an alpha in [0, 1]
+     13. The weather stays a known kind with its strength, rain, fog,
+         gloom and lightning flash in [0, 1], its timers finite, and its
+         RNG nonzero; rain never jumps by more than one frame's fade
 ========================================================================= */
 
 #include <stdint.h>
@@ -61,6 +64,7 @@
 #include "../game.h"
 #include "../npc.h"
 #include "../particles.h"
+#include "../weather.h"
 
 #define MAP_W 10
 #define MAP_H 10
@@ -155,6 +159,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     static ParticleSystem ps;
     InitParticles(&ps, seed);
     AmbientKind ambient = (AmbientKind)(seed % 4u);
+    Weather weather;
+    InitWeather(&weather, seed);
     if (enemyCount < 0 || enemyCount > map.enemyCount) __builtin_trap();
 
     Actor player = {
@@ -275,9 +281,29 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             Vector2 c = { player.position.x + 12.0f, player.position.y + 12.0f };
             EmitBurst(&ps, PARTICLE_SPARKLE, c, 8, 40.0f, 0.5f);
         }
+        float rainBefore = WeatherRain(&weather);
+        int jumped = (input & 32u) != 0;
+        if (jumped) SetWeather(&weather, (WeatherKind)((weather.kind + 1) % WEATHER_KIND_COUNT));
+        UpdateWeather(&weather, dt);
+        /* ----- Invariant 13 ----- */
+        if ((int)weather.kind < 0 || weather.kind >= WEATHER_KIND_COUNT) __builtin_trap();
+        if (!(weather.strength >= 0.0f && weather.strength <= 1.0f)) __builtin_trap();
+        if (!(weather.flash >= 0.0f && weather.flash <= 1.0f)) __builtin_trap();
+        if (!isfinite(weather.spellTimer) || !isfinite(weather.lightningTimer)) __builtin_trap();
+        if (weather.rng == 0u) __builtin_trap();
+        float rainNow = WeatherRain(&weather);
+        float fogNow = WeatherFog(&weather);
+        float gloomNow = WeatherGloom(&weather);
+        if (!(rainNow >= 0.0f && rainNow <= 1.0f) || !(fogNow >= 0.0f && fogNow <= 1.0f) ||
+            !(gloomNow >= 0.0f && gloomNow <= 1.0f)) {
+            __builtin_trap();
+        }
+        float step = (isfinite(dt) && dt > 0.0f) ? dt / WEATHER_FADE_TIME : 0.0f;
+        if (!jumped && fabsf(rainNow - rainBefore) > step + 0.0001f) __builtin_trap();
+        Rectangle view = { player.position.x - 300.0f, player.position.y - 150.0f, 600.0f, 300.0f };
+        EmitRainSplashes(&ps, view, rainNow, dt);
         UpdateParticles(&ps, dt);
-        UpdateAmbient(&ps, ambient, (Rectangle){ player.position.x - 300.0f, player.position.y - 150.0f,
-                                                 600.0f, 300.0f });
+        UpdateAmbient(&ps, rainNow > 0.15f ? AMBIENT_NONE : ambient, view);
         /* ----- Invariant 12 ----- */
         if (ps.count < 0 || ps.count > MAX_PARTICLES) __builtin_trap();
         for (int i = 0; i < ps.count; ++i) {

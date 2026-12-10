@@ -15,9 +15,10 @@
       - Missing/misspelled TILES, COLLISION, WARPS, NPCS, or ITEMS markers
       - Rows with too few/too many columns, non-numeric cells, out-of-range
         values (>255 for TILES, anything but 0/1 for COLLISION)
-      - Malformed WARPS/NPCS/ITEMS/ENEMIES/AMBIENT sections: bad count, missing fields,
-        non-numeric or negative coordinates/itemId, an out-of-bounds tile,
-        an empty destMap/dialogueFile/itemName
+      - Malformed WARPS/NPCS/ITEMS/ENEMIES/AMBIENT sections and OUTDOORS
+        marker: bad count, missing fields, non-numeric or negative
+        coordinates/itemId, an out-of-bounds tile, an empty
+        destMap/dialogueFile/itemName, an unknown ambience
       - Lines longer than the parser's line buffer (truncation path)
       - Binary content and embedded null bytes
       - Truncated files (EOF mid-header, mid-grid, mid-WARPS, mid-NPCS, or
@@ -43,7 +44,8 @@
          enemy spawn is inside the map with a known type
       10. Every tile, overlay and NPC sprite id is within
           [0, TILEMAP_MAX_TILE_ID]
-      11. map.ambient is a known AmbientKind (AMBIENT_NONE on failure)
+      11. map.ambient is a known AmbientKind (AMBIENT_NONE on failure), and
+          map.outdoors is 0 or 1 (0 on failure)
 ========================================================================= */
 
 #include <stdint.h>
@@ -191,6 +193,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         __builtin_trap();
     }
     if (map.width == 0 && map.ambient != AMBIENT_NONE) __builtin_trap();
+    if (map.outdoors != 0 && map.outdoors != 1) __builtin_trap();
+    if (map.width == 0 && map.outdoors != 0) __builtin_trap();
 
     return 0;
 }

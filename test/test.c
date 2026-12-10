@@ -20,6 +20,7 @@
 #include "../game.h"
 #include "../npc.h"
 #include "../particles.h"
+#include "../weather.h"
 #include "../resource.h"
 #include "../savegame.h"
 #include "../tilemap.h"
@@ -2363,6 +2364,24 @@ void test_LoadTileMap_ParsesAmbientSection(void) {
                           LoadedAmbient("ENEMIES\n1\n0,0,slime\nAMBIENT\nfireflies\n"));
 }
 
+void test_LoadTileMap_ParsesOutdoorsMarker(void) {
+    const char *tails[] = { "OUTDOORS\n", "AMBIENT\nbutterflies\nOUTDOORS\n\n",
+                            "ENEMIES\n0\nOUTDOORS\n" };
+    for (size_t i = 0; i < sizeof(tails) / sizeof(tails[0]); ++i) {
+        char content[256];
+        snprintf(content, sizeof(content), MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n0\n%s", tails[i]);
+        const char *path = WriteTempMapFile(content);
+        TEST_ASSERT_NOT_NULL(path);
+        TileMap map;
+        TEST_ASSERT_TRUE_MESSAGE(LoadTileMap(&map, path), tails[i]);
+        TEST_ASSERT_EQUAL_INT_MESSAGE(1, map.outdoors, tails[i]);
+    }
+    const char *path = WriteTempMapFile(MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n0\n");
+    TileMap map;
+    TEST_ASSERT_TRUE(LoadTileMap(&map, path));
+    TEST_ASSERT_EQUAL_INT(0, map.outdoors);  // indoors unless marked
+}
+
 void test_LoadTileMap_RejectsMalformedAmbient(void) {
     const char *bad[] = {
         "AMBIENT\n",                          // missing kind
@@ -2373,6 +2392,10 @@ void test_LoadTileMap_RejectsMalformedAmbient(void) {
         "AMBIENT\ndust\nmore\n",              // trailing text after AMBIENT
         "AMBIENT\ndust\nENEMIES\n0\n",        // AMBIENT comes after ENEMIES
         "AMBIENT\ndust\nAMBIENT\ndust\n",     // only once
+        "OUTDOORS\nAMBIENT\ndust\n",           // OUTDOORS comes last
+        "OUTDOORS\nOUTDOORS\n",                // only once
+        "OUTDOORS yes\n",                      // nothing else on its line
+        "outdoors\n",                          // markers are case-sensitive
     };
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
         char content[256];
@@ -2434,6 +2457,16 @@ void test_ShippedMaps_EachHasItsAmbience(void) {
                          : strcmp(SHIPPED_MAPS[i], "maps/old_wood.map") == 0 ? AMBIENT_FIREFLIES
                                                                               : AMBIENT_DUST;
         TEST_ASSERT_EQUAL_INT_MESSAGE(want, map.ambient, SHIPPED_MAPS[i]);
+    }
+}
+
+void test_ShippedMaps_OnlyTownAndWoodAreOutdoors(void) {
+    for (size_t i = 0; i < SHIPPED_MAP_COUNT; ++i) {
+        static TileMap map;
+        LoadShippedMap(&map, SHIPPED_MAPS[i]);
+        int outside = strcmp(SHIPPED_MAPS[i], "maps/town.map") == 0 ||
+                      strcmp(SHIPPED_MAPS[i], "maps/old_wood.map") == 0;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(outside, map.outdoors, SHIPPED_MAPS[i]);
     }
 }
 
@@ -3721,6 +3754,176 @@ void test_UpdateParticles_BadDeltaIsSafe(void) {
     UpdateParticles(NULL, 0.1f);  // must not crash
 }
 
+// ==================== Weather ====================
+
+void test_InitWeather_StartsSetInAndVaries(void) {
+    int seen[WEATHER_KIND_COUNT] = { 0 };
+    for (unsigned int seed = 0u; seed < 200u; ++seed) {
+        Weather w;
+        InitWeather(&w, seed);
+        TEST_ASSERT_TRUE((int)w.kind >= 0 && w.kind < WEATHER_KIND_COUNT);
+        TEST_ASSERT_EQUAL_FLOAT(1.0f, w.strength);
+        TEST_ASSERT_FALSE(w.fadingOut);
+        TEST_ASSERT_NOT_EQUAL(0u, w.rng);
+        seen[w.kind]++;
+    }
+    // Every kind turns up, and clear skies are the most common.
+    for (int k = 0; k < WEATHER_KIND_COUNT; ++k) TEST_ASSERT_TRUE(seen[k] > 0);
+    for (int k = 1; k < WEATHER_KIND_COUNT; ++k) TEST_ASSERT_TRUE(seen[WEATHER_CLEAR] > seen[k]);
+}
+
+void test_UpdateWeather_ChangesThroughAGradualFade(void) {
+    Weather w;
+    InitWeather(&w, 11u);
+    SetWeather(&w, WEATHER_RAIN);
+    float dt = 1.0f / 30.0f;
+    int changes = 0;
+    int hadToFade = 0;
+    float lastRain = WeatherRain(&w);
+    // Two hours of weather in 1/30 s steps.
+    for (int frame = 0; frame < 30 * 60 * 120; ++frame) {
+        WeatherKind before = w.kind;
+        UpdateWeather(&w, dt);
+        TEST_ASSERT_TRUE(w.strength >= 0.0f && w.strength <= 1.0f);
+        if (w.kind != before) {
+            changes++;
+            // A new weather starts from nothing, and differs from the last.
+            TEST_ASSERT_EQUAL_FLOAT(0.0f, w.strength);
+            TEST_ASSERT_NOT_EQUAL(before, w.kind);
+            hadToFade = 1;
+        }
+        // Rain never jumps: a frame changes it by at most one frame's fade.
+        float rain = WeatherRain(&w);
+        TEST_ASSERT_TRUE(fabsf(rain - lastRain) <= dt / WEATHER_FADE_TIME + 0.0001f);
+        lastRain = rain;
+    }
+    TEST_ASSERT_TRUE(hadToFade);
+    // Spells last 1-5 minutes, so two hours sees many changes but not
+    // constant ones.
+    TEST_ASSERT_TRUE(changes >= 20 && changes <= 130);
+}
+
+void test_UpdateWeather_SpellsLastTheirLength(void) {
+    Weather w;
+    InitWeather(&w, 5u);
+    SetWeather(&w, WEATHER_FOG);
+    TEST_ASSERT_TRUE(w.spellTimer >= WEATHER_SPELL_MIN && w.spellTimer <= WEATHER_SPELL_MAX);
+    // Still fog, fully in, just before the spell ends.
+    float spell = w.spellTimer;
+    for (float t = 0.0f; t < spell - 1.0f; t += 0.5f) UpdateWeather(&w, 0.5f);
+    TEST_ASSERT_EQUAL_INT(WEATHER_FOG, w.kind);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, WeatherFog(&w));
+    SetWeather(&w, WEATHER_CLEAR);
+    TEST_ASSERT_TRUE(w.spellTimer >= WEATHER_CLEAR_MIN && w.spellTimer <= WEATHER_CLEAR_MAX);
+}
+
+void test_UpdateWeather_OnlyStormsStrikeLightning(void) {
+    const WeatherKind calm[] = { WEATHER_CLEAR, WEATHER_RAIN, WEATHER_FOG };
+    for (size_t k = 0; k < 3; ++k) {
+        Weather w;
+        InitWeather(&w, 2u);
+        SetWeather(&w, calm[k]);
+        w.spellTimer = 1e9f;  // hold it
+        for (int frame = 0; frame < 60 * 60; ++frame) {
+            UpdateWeather(&w, 1.0f / 60.0f);
+            TEST_ASSERT_EQUAL_FLOAT(0.0f, w.flash);
+        }
+    }
+    Weather storm;
+    InitWeather(&storm, 2u);
+    SetWeather(&storm, WEATHER_STORM);
+    storm.spellTimer = 1e9f;
+    int strikes = 0;
+    float lastFlash = 0.0f;
+    for (int frame = 0; frame < 60 * 60; ++frame) {  // a minute of storm
+        UpdateWeather(&storm, 1.0f / 60.0f);
+        TEST_ASSERT_TRUE(storm.flash >= 0.0f && storm.flash <= 1.0f);
+        if (storm.flash > lastFlash) strikes++;
+        lastFlash = storm.flash;
+    }
+    // A strike every 4-12 seconds.
+    TEST_ASSERT_TRUE(strikes >= (int)(60.0f / LIGHTNING_MAX_GAP) && strikes <= (int)(60.0f / LIGHTNING_MIN_GAP) + 1);
+}
+
+void test_Weather_RainFogAndGloomByKind(void) {
+    Weather w;
+    InitWeather(&w, 1u);
+    SetWeather(&w, WEATHER_CLEAR);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, WeatherRain(&w));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, WeatherFog(&w));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, WeatherGloom(&w));
+    SetWeather(&w, WEATHER_RAIN);
+    float rain = WeatherRain(&w);
+    float rainGloom = WeatherGloom(&w);
+    TEST_ASSERT_TRUE(rain > 0.0f && rain < 1.0f);
+    SetWeather(&w, WEATHER_STORM);
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, WeatherRain(&w));   // storms pour harder
+    TEST_ASSERT_TRUE(WeatherGloom(&w) > rainGloom);   // and are darker
+    SetWeather(&w, WEATHER_FOG);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, WeatherRain(&w));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, WeatherFog(&w));
+    w.strength = 0.5f;  // half set in: half as thick
+    TEST_ASSERT_EQUAL_FLOAT(0.5f, WeatherFog(&w));
+    TEST_ASSERT_EQUAL_STRING("storm", WeatherName(WEATHER_STORM));
+    TEST_ASSERT_EQUAL_STRING("unknown", WeatherName(WEATHER_KIND_COUNT));
+}
+
+void test_Weather_BadInputIsSafe(void) {
+    Weather w;
+    InitWeather(&w, 0u);
+    TEST_ASSERT_NOT_EQUAL(0u, w.rng);
+    WeatherKind before = w.kind;
+    SetWeather(&w, WEATHER_KIND_COUNT);         // out of range: ignored
+    SetWeather(&w, (WeatherKind)-1);
+    TEST_ASSERT_EQUAL_INT(before, w.kind);
+    float timer = w.spellTimer;
+    UpdateWeather(&w, NAN);
+    UpdateWeather(&w, -10.0f);
+    UpdateWeather(&w, INFINITY);
+    TEST_ASSERT_EQUAL_FLOAT(timer, w.spellTimer);  // no time passed
+    w.strength = NAN;
+    TEST_ASSERT_TRUE(isfinite(WeatherRain(&w)) && isfinite(WeatherFog(&w)) && isfinite(WeatherGloom(&w)));
+    InitWeather(NULL, 1u);  // none of these crash
+    SetWeather(NULL, WEATHER_RAIN);
+    UpdateWeather(NULL, 1.0f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, WeatherRain(NULL));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, WeatherFog(NULL));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, WeatherGloom(NULL));
+}
+
+void test_EmitRainSplashes_FollowTheRain(void) {
+    static ParticleSystem ps;
+    InitParticles(&ps, 6u);
+    Rectangle view = { 100.0f, 50.0f, 600.0f, 300.0f };
+    // A second of the heaviest rain makes about RAIN_SPLASH_RATE splashes.
+    for (int frame = 0; frame < 60; ++frame) EmitRainSplashes(&ps, view, 1.0f, 1.0f / 60.0f);
+    int heavy = CountKind(&ps, PARTICLE_SPLASH);
+    TEST_ASSERT_INT_WITHIN(2, (int)RAIN_SPLASH_RATE, heavy);
+    for (int i = 0; i < ps.count; ++i) {
+        Vector2 at = ps.particles[i].position;
+        TEST_ASSERT_TRUE(at.x >= view.x && at.x <= view.x + view.width);
+        TEST_ASSERT_TRUE(at.y >= view.y && at.y <= view.y + view.height);
+    }
+    // Light rain splashes less, but still does (the fraction carries over).
+    ClearParticles(&ps);
+    for (int frame = 0; frame < 60; ++frame) EmitRainSplashes(&ps, view, 0.1f, 1.0f / 60.0f);
+    int light = CountKind(&ps, PARTICLE_SPLASH);
+    TEST_ASSERT_INT_WITHIN(2, (int)(RAIN_SPLASH_RATE * 0.1f), light);
+    // No rain, odd rain or a bad view: none.
+    ClearParticles(&ps);
+    EmitRainSplashes(&ps, view, 0.0f, 1.0f);
+    EmitRainSplashes(&ps, view, NAN, 1.0f);
+    EmitRainSplashes(&ps, (Rectangle){ 0.0f, 0.0f, -5.0f, 10.0f }, 1.0f, 1.0f);
+    TEST_ASSERT_EQUAL_INT(0, ps.count);
+    // One huge frame owes at most a second's worth.
+    EmitRainSplashes(&ps, view, 1.0f, 1000.0f);
+    TEST_ASSERT_TRUE(ps.count <= (int)RAIN_SPLASH_RATE);
+    // Splashes stay put and are gone after their short life.
+    UpdateParticles(&ps, RAIN_SPLASH_LIFE);
+    TEST_ASSERT_EQUAL_INT(0, ps.count);
+    EmitRainSplashes(NULL, view, 1.0f, 1.0f);  // must not crash
+}
+
 void test_CommitAtomicWrite_SyncsAndReplaces(void) {
     char dir[64];
     snprintf(dir, sizeof(dir), "/tmp/purpletestXXXXXX");
@@ -4601,6 +4804,15 @@ int main(void) {
     RUN_TEST(test_UpdateAmbient_NoneLeavesBurstsAlone);
     RUN_TEST(test_ParticleAlpha_AmbientFadesInAndOut);
     RUN_TEST(test_UpdateParticles_BadDeltaIsSafe);
+    RUN_TEST(test_LoadTileMap_ParsesOutdoorsMarker);
+    RUN_TEST(test_ShippedMaps_OnlyTownAndWoodAreOutdoors);
+    RUN_TEST(test_InitWeather_StartsSetInAndVaries);
+    RUN_TEST(test_UpdateWeather_ChangesThroughAGradualFade);
+    RUN_TEST(test_UpdateWeather_SpellsLastTheirLength);
+    RUN_TEST(test_UpdateWeather_OnlyStormsStrikeLightning);
+    RUN_TEST(test_Weather_RainFogAndGloomByKind);
+    RUN_TEST(test_Weather_BadInputIsSafe);
+    RUN_TEST(test_EmitRainSplashes_FollowTheRain);
     RUN_TEST(test_CommitAtomicWrite_SyncsAndReplaces);
     RUN_TEST(test_KenneySheets_LoadWithExpectedLayout);
     RUN_TEST(test_DecodeTileArt_MapsIdsToSheets);

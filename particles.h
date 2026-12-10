@@ -19,6 +19,8 @@
 #define MAX_PARTICLES 256
 #define FOOT_DUST_INTERVAL 0.14f   // seconds between puffs while walking
 #define AMBIENT_MARGIN 32.0f       // ambient particles this far off view are dropped
+#define RAIN_SPLASH_RATE 70.0f     // splashes per second in the heaviest rain
+#define RAIN_SPLASH_LIFE 0.3f
 
 typedef enum {
     PARTICLE_DUST,       // a puff kicked up by a footstep
@@ -26,7 +28,8 @@ typedef enum {
     PARTICLE_SPARKLE,    // a glint from picked-up gold
     PARTICLE_BUTTERFLY,  // ambient: fluttering about outdoors
     PARTICLE_FIREFLY,    // ambient: drifting and glowing in the woods
-    PARTICLE_MOTE        // ambient: a speck of dust in indoor light
+    PARTICLE_MOTE,       // ambient: a speck of dust in indoor light
+    PARTICLE_SPLASH      // a raindrop landing: a ring that spreads and fades
 } ParticleKind;
 
 typedef struct {
@@ -43,6 +46,7 @@ typedef struct {
     Particle particles[MAX_PARTICLES];
     unsigned int rng;    // xorshift32 state (never 0)
     float dustTimer;     // seconds until the next footstep puff
+    float splashCarry;   // splashes owed but not yet made (a fraction of one)
 } ParticleSystem;
 
 // Empty, seeded (0 is allowed).
@@ -64,6 +68,11 @@ int EmitBurst(ParticleSystem *ps, ParticleKind kind, Vector2 centre, int count, 
 // While moving, a puff of dust at the actor's feet every FOOT_DUST_INTERVAL
 // seconds (the first right away). Standing still resets the rhythm.
 void EmitFootDust(ParticleSystem *ps, const Actor *actor, int moving, float deltaTime);
+
+// Raindrops landing at random spots in view (a world-space rectangle):
+// RAIN_SPLASH_RATE a second at rain 1, fewer as rain (0..1) eases. Rain
+// <= 0 (or not finite) makes none.
+void EmitRainSplashes(ParticleSystem *ps, Rectangle view, float rain, float deltaTime);
 
 // The number of ambient particles a map of this kind keeps on screen.
 int AmbientTarget(AmbientKind kind);

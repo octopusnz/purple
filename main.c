@@ -19,6 +19,7 @@
 #include "game.h"
 #include "npc.h"
 #include "particles.h"
+#include "weather.h"
 #include "savegame.h"
 #include "tilemap.h"
 #include "resource.h"
@@ -84,6 +85,14 @@
 // multiplied by this (darker and a little blue-green), and the fireflies
 // glow over it.
 #define CANOPY_SHADE ((Color){175, 195, 200, 255})
+// Weather, drawn on outdoor maps only. Clouds dim the day toward
+// GLOOM_COLOR (multiplied in, at full gloom); the heaviest rain has
+// RAIN_DROPS drops in view, falling RAIN_FALL_SPEED px/s.
+#define GLOOM_COLOR ((Color){105, 115, 150, 255})
+#define RAIN_DROPS 260
+#define RAIN_FALL_SPEED 320.0f
+#define FOG_BANKS 10
+#define KEY_DEBUG_WEATHER KEY_F1
 // Standing people shift their weight: a one-pixel bob, this often.
 #define NPC_IDLE_PERIOD 1.6f
 
@@ -427,7 +436,8 @@ static void DrawParticles(const ParticleSystem *ps, int ground)
     static const Color wings[3] = { {245, 245, 235, 255}, {250, 220, 90, 255}, {240, 150, 200, 255} };
     for (int i = 0; i < ps->count; ++i) {
         const Particle *p = &ps->particles[i];
-        if ((p->kind == PARTICLE_DUST) != (ground != 0)) continue;
+        int onGround = p->kind == PARTICLE_DUST || p->kind == PARTICLE_SPLASH;
+        if (onGround != (ground != 0)) continue;
         float alpha = ParticleAlpha(p);
         float x = floorf(p->position.x);
         float y = floorf(p->position.y);
@@ -477,11 +487,95 @@ static void DrawParticles(const ParticleSystem *ps, int ground)
                                Faded((Color){255, 250, 170, 255}, alpha * (0.5f + 0.5f * pulse)));
                 break;
             }
+            case PARTICLE_SPLASH: {
+                // A flat ring spreading out from where the drop landed.
+                float spread = 1.0f + 3.0f * (p->age / p->life);
+                DrawEllipseLines((int)x, (int)y, spread, spread * 0.5f,
+                                 Faded((Color){200, 215, 240, 170}, alpha));
+                break;
+            }
             case PARTICLE_MOTE:
                 DrawRectangleV((Vector2){ x, y }, (Vector2){ 1.0f, 1.0f },
                                Faded((Color){255, 250, 235, 190}, alpha));
                 break;
         }
+    }
+}
+
+// v wrapped into [lo, lo + span): world-anchored rain and fog repeat across
+// the view, so each drop stays put in the world as the camera moves.
+static float WrapInto(float v, float lo, float span)
+{
+    float r = fmodf(v - lo, span);
+    if (r < 0.0f) r += span;
+    return lo + r;
+}
+
+// A cheap per-index hash in [0, 1), so every drop and fog bank keeps its
+// own place and pace without storing any state.
+static float Hash01(unsigned int i, unsigned int salt)
+{
+    unsigned int h = (i + 1u) * 2654435761u ^ salt * 2246822519u;
+    h ^= h >> 15u;
+    h *= 2246822519u;
+    h ^= h >> 13u;
+    return (float)(h & 0xFFFFu) / 65536.0f;
+}
+
+// The weather over view (world space, inside BeginMode2D): clouds dimming
+// the day, fog banks drifting by, slanting rain, and a storm's lightning.
+// The air-layer particles are drawn between the gloom and the rain, so
+// fireflies still glow and rain falls in front of everything.
+static void DrawWeatherSky(const Weather *weather, Rectangle view)
+{
+    float gloom = WeatherGloom(weather);
+    if (gloom > 0.0f) {
+        Color tint = {
+            (unsigned char)(255.0f - (255.0f - GLOOM_COLOR.r) * gloom),
+            (unsigned char)(255.0f - (255.0f - GLOOM_COLOR.g) * gloom),
+            (unsigned char)(255.0f - (255.0f - GLOOM_COLOR.b) * gloom),
+            255
+        };
+        BeginBlendMode(BLEND_MULTIPLIED);
+        DrawRectangleRec(view, tint);
+        EndBlendMode();
+    }
+}
+
+static void DrawWeatherFront(const Weather *weather, Rectangle view, double time)
+{
+    float t = (float)fmod(time, 3600.0);
+    float fog = WeatherFog(weather);
+    if (fog > 0.0f) {
+        DrawRectangleRec(view, Faded((Color){215, 220, 228, 90}, fog));
+        for (unsigned int i = 0; i < FOG_BANKS; ++i) {
+            float radius = 90.0f + 60.0f * Hash01(i, 3u);
+            float x = WrapInto(4000.0f * Hash01(i, 1u) + (5.0f + 4.0f * Hash01(i, 4u)) * t,
+                               view.x - radius, view.width + 2.0f * radius);
+            float y = WrapInto(4000.0f * Hash01(i, 2u) + 1.5f * t,
+                               view.y - radius, view.height + 2.0f * radius);
+            DrawCircleGradient((Vector2){ x, y }, radius, Faded((Color){225, 228, 235, 120}, fog),
+                               (Color){225, 228, 235, 0});
+        }
+    }
+    float rain = WeatherRain(weather);
+    if (rain > 0.0f) {
+        // Storms blow the rain sideways harder.
+        float wind = (weather->kind == WEATHER_STORM) ? -90.0f : -35.0f;
+        float length = 6.0f + 5.0f * rain;
+        int drops = (int)((float)RAIN_DROPS * rain);
+        Color colour = Faded((Color){185, 205, 235, 150}, 0.5f + 0.5f * rain);
+        for (int i = 0; i < drops; ++i) {
+            float speed = RAIN_FALL_SPEED * (0.85f + 0.3f * Hash01((unsigned int)i, 7u));
+            float x = WrapInto(4000.0f * Hash01((unsigned int)i, 5u) + wind * t, view.x, view.width);
+            float y = WrapInto(4000.0f * Hash01((unsigned int)i, 6u) + speed * t, view.y, view.height);
+            Vector2 head = { floorf(x), floorf(y) };
+            Vector2 tail = { head.x - wind * length / speed, head.y - length };
+            DrawLineV(head, tail, colour);
+        }
+    }
+    if (weather->flash > 0.0f) {
+        DrawRectangleRec(view, Faded((Color){235, 240, 255, 210}, weather->flash));
     }
 }
 
@@ -698,6 +792,10 @@ int main(void)
     // Static: 256 particles are about 8 KB, kept off the stack.
     static ParticleSystem particles;
     InitParticles(&particles, roomSeed);
+    // The sky changes as the session goes on, indoors or out (it just
+    // isn't drawn indoors); it isn't saved.
+    Weather weather;
+    InitWeather(&weather, roomSeed ^ 0x5bd1e995u);
     // Set when the player is defeated: closing the defeat message then
     // respawns them at the room's entry point.
     int respawnPending = 0;
@@ -1058,14 +1156,26 @@ int main(void)
 
         // Particles drift on in every state (butterflies don't freeze while
         // someone talks), topped up around the part of the map in view.
-        UpdateParticles(&particles, ClampFrameTime(GetFrameTime()));
+        float particleTime = ClampFrameTime(GetFrameTime());
+        UpdateWeather(&weather, GetFrameTime());
+#ifndef NDEBUG
+        // Debug builds only: step through the weathers to see each one.
+        if (IsKeyPressed(KEY_DEBUG_WEATHER)) {
+            SetWeather(&weather, (WeatherKind)((weather.kind + 1) % WEATHER_KIND_COUNT));
+        }
+#endif
+        UpdateParticles(&particles, particleTime);
         // Only over the map: a small room doesn't fill the screen.
         Rectangle view = GetCollisionRec(
             (Rectangle){ camera.target.x - (float)VIEW_WIDTH / 2.0f,
                          camera.target.y - (float)VIEW_HEIGHT / 2.0f,
                          (float)VIEW_WIDTH, (float)VIEW_HEIGHT },
             (Rectangle){ 0.0f, 0.0f, mapWidthPx, mapHeightPx });
-        UpdateAmbient(&particles, map.ambient, view);
+        float rain = map.outdoors ? WeatherRain(&weather) : 0.0f;
+        // Butterflies and fireflies take shelter from the rain (the ones
+        // out already finish their flight).
+        UpdateAmbient(&particles, rain > 0.15f ? AMBIENT_NONE : map.ambient, view);
+        EmitRainSplashes(&particles, view, rain, particleTime);
 
         // Draw
         BeginDrawing();
@@ -1107,12 +1217,15 @@ int main(void)
             DrawRectangleRec(view, CANOPY_SHADE);
             EndBlendMode();
         }
+        if (map.outdoors) DrawWeatherSky(&weather, view);
         DrawParticles(&particles, 0);
+        if (map.outdoors) DrawWeatherFront(&weather, view, now);
         EndMode2D();
 
 #ifndef NDEBUG
         // Debug builds only; the production build defines NDEBUG.
         DrawFPS(SCREEN_WIDTH - 90, 10);
+        DrawText(TextFormat("F1 WEATHER: %s", WeatherName(weather.kind)), SCREEN_WIDTH - 200, 34, 16, LIME);
 #endif
         DrawHudText(dialogueFont, TextFormat("ITEMS: %d", save.itemCount), (Vector2){10.0f, 8.0f},
                     (Color){220, 220, 230, 255});

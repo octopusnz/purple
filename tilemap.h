@@ -79,6 +79,7 @@ typedef struct {
     int enemyCount;
     EnemySpawn enemies[TILEMAP_MAX_ENEMIES];
     AmbientKind ambient;
+    int outdoors;  // 1: under the sky, so the weather shows here
 } TileMap;
 
 // Parse a map from a text file at path into *map. Returns 1 on success.
@@ -103,7 +104,9 @@ typedef struct {
 // "tileX,tileY,type" line each, type currently only "slime") may follow;
 // maps that end after ITEMS have no enemies. Last, an optional AMBIENT
 // section ("AMBIENT", then one of "butterflies", "fireflies" or "dust")
-// names the map's ambience; without it ambient is AMBIENT_NONE. Blank lines at the end are
+// names the map's ambience; without it ambient is AMBIENT_NONE. After
+// that, an optional "OUTDOORS" line marks the map as under the sky (the
+// weather shows there); without it outdoors is 0. Blank lines at the end are
 // ignored, but any other trailing text (e.g. a misspelled marker) fails the
 // load rather than silently dropping a room's enemies.
 int LoadTileMap(TileMap *map, const char *path);

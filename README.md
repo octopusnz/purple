@@ -119,7 +119,13 @@ After building, run the game:
   (which lies in the canopy's shade), and dust motes hang in the air indoors. Walking
   kicks up dust, a defeated slime bursts into droplets, and picked-up gold sparkles
   (`particles.c`)
-- The FPS counter shows only in debug builds (production builds define `NDEBUG`)
+- The weather changes on its own every few minutes, fading from one to the next: clear
+  skies (most often), rain, storms with lightning, or fog. Rain darkens the day,
+  slants down and splashes on the ground, and sends the butterflies and fireflies into
+  shelter. It shows only outdoors (maps marked `OUTDOORS`), but keeps changing while
+  you're inside. It isn't saved: each session starts with its own (`weather.c`)
+- The FPS counter shows only in debug builds (production builds define `NDEBUG`),
+  along with the current weather; F1 steps through the weathers there
 - Every building can be entered: three shops (Tilly's General Store, Brannoc's Smithy
   and the Violet Phial apothecary) and seven homes, each with someone inside to talk
   to. Walking into a door fades to the interior; walking out of its doorway returns you
@@ -189,7 +195,8 @@ Dungeon tile `n` (`n = row × 12 + column`; see `DecodeTileArt` in `game.h`), an
 means nothing. Each cell draws its ground art (`TILES`) with optional overlay art
 (`OVERLAY`: trees, fences, furniture) on top; `COLLISION` says what's solid. A last,
 optional `AMBIENT` section names the map's ambience: `butterflies`, `fireflies` or
-`dust`.
+`dust`, and an optional `OUTDOORS` line after it puts the map under the sky, where the
+weather shows.
 
 The shipped maps are generated, not hand-edited. `tools/mapgen/layouts.py` describes the
 town as an ASCII grid (roads, fences, trees, gardens) plus lists of buildings, NPCs, items
@@ -220,7 +227,9 @@ purple/
 ├── npc.c/h                  # Window-independent NPC behaviour (strolling, noticing the
 │                             # player, who the player is talking to)
 ├── particles.c/h            # Window-independent particles (footstep dust, splats,
-│                             # sparkles, ambient butterflies/fireflies/dust motes)
+│                             # sparkles, rain splashes, ambient butterflies/fireflies/dust motes)
+├── weather.c/h              # Window-independent weather (clear, rain, storm, fog; random
+│                             # spells with gradual fades, lightning)
 ├── fileio.c/h               # Shared text-file helpers: line reading, strict int/field
 │                             # parsing, data directory, atomic (crash-safe) file writes
 ├── actor.c/h                # Actor movement and tile collision resolution
@@ -236,7 +245,7 @@ purple/
 │   ├── corpus/              # Fuzzing corpus, kept between runs (local only, git-ignored)
 │   ├── fuzz_actor_move.c          # Actor movement/collision fuzzer
 │   ├── fuzz_actor_animation.c     # Actor walk-cycle animation fuzzer
-│   ├── fuzz_combat.c              # Combat, gold, NPC and particle fuzzer (frames of play)
+│   ├── fuzz_combat.c              # Combat, gold, NPC, particle and weather fuzzer
 │   ├── fuzz_tilemap_parse.c       # Tile map file parser fuzzer (all sections)
 │   ├── fuzz_dialogue_parse.c      # Dialogue script parser fuzzer
 │   ├── fuzz_savegame_load.c       # Save-game file parser fuzzer
@@ -263,7 +272,7 @@ purple/
 
 ### Unit Tests
 
-The project includes 304 unit tests covering:
+The project includes 313 unit tests covering:
 
 - Actor movement, tile collision resolution, corner assist through doorways, and
   walk-cycle animation
@@ -275,12 +284,16 @@ The project includes 304 unit tests covering:
   nearby player, and finding who the player faces
 - Particles: capacity and bad input, bursts spreading and settling, footstep dust only
   while walking, ambient particles kept stocked in view, and fading in and out
+- Weather: every kind turns up (clear most often), changes come only through a gradual
+  fade, spells last their length, only storms strike lightning, rain splashes follow the
+  rain, and bad input is safe
 - Gold and shops: gold drops and pickup, the gold cap, buying (affordability, one-off
   wares, full potions/items), potions, and the steel sword's damage
 - Tile map parsing, including art ids, the optional `OVERLAY` grid, the `WARPS` (room
   transition), `NPCS` (with optional sprites and shops), `ITEMS`, and optional `ENEMIES`
-  and `AMBIENT` sections (valid and malformed input)
-- The shipped maps: only known art, each map's ambience, slimes only in the Old Wood and away from its
+  and `AMBIENT` sections and `OUTDOORS` marker (valid and malformed input)
+- The shipped maps: only known art, each map's ambience, only the town and wood
+  outdoors, slimes only in the Old Wood and away from its
   entrance, every shopkeeper runs a real shop, every NPC's dialogue loads (people have
   at least three conversations, signs one) and they can be reached, every door lands on
   open ground and has a way back, every shop and home can be entered from town, a new
@@ -312,10 +325,11 @@ Seven libFuzzer targets provide coverage-guided testing:
 3. **fuzz_combat**: Plays fuzzer-chosen frames (movement, attacks, potions, odd frame
    times) against enemies and strolling NPCs and checks health, timers, knockback, gold
    drops and pickup, that nothing ends up in a wall, that slimes never move into one
-   another, that NPCs stay on their leash and never walk into anyone or onto a door, and
-   that particles stay bounded and finite
+   another, that NPCs stay on their leash and never walk into anyone or onto a door, that
+   particles stay bounded and finite, and that the weather stays in range and never jumps
 4. **fuzz_tilemap_parse**: Tests the tile map file parser (including the `OVERLAY`,
-   `WARPS`, `NPCS`, `ITEMS`, `ENEMIES` and `AMBIENT` sections) against malformed input
+   `WARPS`, `NPCS`, `ITEMS`, `ENEMIES` and `AMBIENT` sections and the `OUTDOORS` marker)
+   against malformed input
 5. **fuzz_dialogue_parse**: Tests the dialogue script parser (one conversation or
    several) against malformed input, and checks conversation choice on what it parses
 6. **fuzz_savegame_load**: Tests the save-game file parser against malformed input
