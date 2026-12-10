@@ -18,7 +18,7 @@
 const char* FindResourceFile(const char *resourceSubpath);
 
 // Find the font file specifically
-// Returns a path to the Orbitron font (caller should not free)
+// Returns a path to the KenPixel font (caller should not free)
 const char* FindFontPath(void);
 
 // Find the resources directory by searching parent directories

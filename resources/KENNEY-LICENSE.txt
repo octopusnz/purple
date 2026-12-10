@@ -1,7 +1,7 @@
-Tiny Dungeon (1.0) and Tiny Town (1.1)
+Tiny Dungeon (1.0), Tiny Town (1.1) and the KenPixel font (Kenney Fonts)
 Created and distributed by Kenney (https://www.kenney.nl)
 
-These art packs are dedicated to the public domain under Creative Commons
+These packs are dedicated to the public domain under Creative Commons
 Zero (CC0) 1.0 Universal. The legal text is copied below, and is also
 available at:
 https://creativecommons.org/publicdomain/zero/1.0/
@@ -11,8 +11,11 @@ Crediting Kenney or www.kenney.nl is appreciated but not required.
 Downloaded from OpenGameArt.org:
   https://opengameart.org/content/tiny-dungeon
   https://opengameart.org/content/tiny-town
-Files used: each pack's Tilemap/tilemap_packed.png (16x16 tiles, 12x11, no
-spacing), as resources/kenney/tiny-dungeon.png and resources/kenney/tiny-town.png.
+  https://opengameart.org/content/kenney-fonts
+Files used: each art pack's Tilemap/tilemap_packed.png (16x16 tiles, 12x11,
+no spacing), as resources/kenney/tiny-dungeon.png and
+resources/kenney/tiny-town.png; and kenpixel.ttf from Kenney Fonts, as
+resources/kenney/kenpixel.ttf.
 
 
 -----------------------------------------------------------

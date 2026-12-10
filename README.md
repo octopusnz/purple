@@ -103,8 +103,14 @@ After building, run the game:
 - The camera is zoomed 2× (`CAMERA_ZOOM` in `main.c`), showing about 19×9 tiles, and
   scrolls to follow the player, clamped to the map's edges
 - Art is Kenney's Tiny Town (outdoors) and Tiny Dungeon (characters and shop interiors)
-  pixel-art packs, 16×16 tiles drawn at 2×. Characters bob while walking and face left
-  or right
+  pixel-art packs, 16×16 tiles drawn at 2×. Characters bob while walking, face left
+  or right, and cast a soft shadow. Slimes squash and stretch as they move
+- Text uses Kenney's KenPixel font at exactly 2× its 12-pixel size, so it's as crisp as
+  the art. It has only capital letters, so all text shows in capitals
+- A hit flashes the slime or player solid white (a small shader in `main.c`; without
+  shader support they blink instead), and getting hit shakes the screen. The sword
+  sweeps through an arc as you swing
+- The FPS counter shows only in debug builds (production builds define `NDEBUG`)
 - Every building can be entered: three shops (Tilly's General Store, Brannoc's Smithy
   and the Violet Phial apothecary) and seven homes, each with someone inside to talk
   to. Walking into a door fades to the interior; walking out of its doorway returns you
@@ -219,10 +225,8 @@ purple/
 ├── resources/
 │   ├── maps/                # Tile maps: the town, its buildings, the Old Wood, and a test fixture
 │   ├── dialogue/            # Dialogue scripts (custom text format)
-│   ├── kenney/              # Art: Kenney's Tiny Dungeon and Tiny Town sheets (CC0)
-│   ├── orbitron/            # Orbitron variable font
-│   ├── KENNEY-LICENSE.txt   # Kenney art license (CC0)
-│   ├── OFL-LICENSE.txt      # Orbitron font license (SIL Open Font License)
+│   ├── kenney/              # Kenney's Tiny Dungeon and Tiny Town sheets, and the KenPixel font (CC0)
+│   ├── KENNEY-LICENSE.txt   # Kenney art and font license (CC0)
 │   ├── RAY-LICENSE.txt      # Raylib license
 │   └── UNITY-LICENSE.txt    # Unity test framework license
 ├── build/                   # Compiled binaries and artifacts
@@ -255,7 +259,7 @@ The project includes 275 unit tests covering:
   be reached, every door lands on open ground and has a way back, every shop and home
   can be entered from town, a new game's spawn is open ground, item ids are unique and
   don't clash with shop wares, every dialogue line fits the dialogue box, and no shown text
-  uses a character the font lacks (`^`)
+  uses a character the font lacks
 - Dialogue script parsing (valid and malformed input)
 - Save-game persistence, including gold and potions and saves from before gold existed
   (valid and malformed input)
@@ -313,7 +317,7 @@ bounds or on a solid tile) is replaced with a walkable one on load.
 
 - **Graphics Library**: [Raylib](https://www.raylib.com/)
 - **Test Framework**: [Unity](https://www.throwtheswitch.org/unity)
-- **Font**: [Orbitron](https://fonts.google.com/specimen/Orbitron)
+- **Font**: KenPixel by [Kenney](https://www.kenney.nl) — [Kenney Fonts](https://opengameart.org/content/kenney-fonts) (CC0)
 - **Art**: [Kenney](https://www.kenney.nl) — [Tiny Dungeon](https://opengameart.org/content/tiny-dungeon)
   and [Tiny Town](https://opengameart.org/content/tiny-town) (CC0)
 
@@ -325,5 +329,4 @@ Third-party licenses:
 
 - Raylib: [resources/RAY-LICENSE.txt](resources/RAY-LICENSE.txt)
 - Unity Test Framework: [resources/UNITY-LICENSE.txt](resources/UNITY-LICENSE.txt)
-- Orbitron Font: [resources/OFL-LICENSE.txt](resources/OFL-LICENSE.txt)
-- Kenney Art (Tiny Dungeon and Tiny Town, CC0): [resources/KENNEY-LICENSE.txt](resources/KENNEY-LICENSE.txt)
+- Kenney Art and Font (Tiny Dungeon, Tiny Town and KenPixel, CC0): [resources/KENNEY-LICENSE.txt](resources/KENNEY-LICENSE.txt)

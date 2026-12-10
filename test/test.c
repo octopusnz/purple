@@ -185,9 +185,9 @@ void test_FindResourceDirectory_IsValid(void) {
 }
 
 void test_FindResourceFile_ReturnsNonNull(void) {
-    const char *path = FindResourceFile("orbitron/Orbitron-VariableFont_wght.ttf");
+    const char *path = FindResourceFile("kenney/kenpixel.ttf");
     TEST_ASSERT_NOT_NULL(path);
-    TEST_ASSERT_TRUE(strstr(path, "orbitron") != NULL);
+    TEST_ASSERT_TRUE(strstr(path, "kenpixel") != NULL);
 }
 
 void test_FindResourceFile_NullSubpathDoesNotCrash(void) {
@@ -248,7 +248,7 @@ void test_RaylibVersion_AtLeastSix(void) {
 void test_FontFile_ExistsAndValid(void) {
     const char *resourceDir = find_resource_directory();
     char fontPath[512];
-    snprintf(fontPath, sizeof(fontPath), "%s/orbitron/Orbitron-VariableFont_wght.ttf", resourceDir);
+    snprintf(fontPath, sizeof(fontPath), "%s/kenney/kenpixel.ttf", resourceDir);
     
     if (!file_exists(fontPath)) {
         TEST_IGNORE_MESSAGE("Font file not found in resources directory");
@@ -2561,7 +2561,7 @@ void test_ShippedMaps_ItemIdsAreUniqueAndClearOfShopWares(void) {
 
 // Dialogue text isn't wrapped, and the dialogue box leaves about 1080 px
 // for a line. Measured with the game's font at its dialogue size, a
-// 66-character line is 693 px (about 10.5 px a character), so 72
+// 66-character line is 674 px (about 10.2 px a character), so 72
 // characters keeps ordinary text clear of the edge. (The loader itself
 // accepts up to DIALOGUE_MAX_LINE_LEN - 1 = 127, which would overflow.)
 #define DIALOGUE_MAX_SHOWN_CHARS 72
@@ -2584,10 +2584,12 @@ void test_ShippedDialogue_LinesFitTheDialogueBox(void) {
     }
 }
 
-// Printable ASCII characters the Orbitron font has no glyph for (found by
-// loading it as main.c does: raylib reports 94 of 95). Text using one
-// would show '?' in its place.
-#define FONT_MISSING_GLYPHS "^"
+// Printable ASCII characters the game's font has no glyph for (found by
+// loading it as main.c does, and counting the glyphs raylib reports).
+// Text using one would show '?' in its place. KenPixel has all 95; keep
+// this list current if the font changes (Orbitron, the font before it,
+// lacked '^').
+#define FONT_MISSING_GLYPHS ""
 
 static void AssertFontCanDraw(const char *text) {
     TEST_ASSERT_NULL_MESSAGE(strpbrk(text, FONT_MISSING_GLYPHS), text);

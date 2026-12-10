@@ -84,5 +84,5 @@ const char* FindResourceFile(const char *resourceSubpath)
 // Find font file using generic resource lookup
 const char* FindFontPath(void)
 {
-    return FindResourceFile("orbitron/Orbitron-VariableFont_wght.ttf");
+    return FindResourceFile("kenney/kenpixel.ttf");
 }

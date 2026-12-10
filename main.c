@@ -8,6 +8,7 @@
 ========================================================================= */
 
 #include <raylib/raylib.h>
+#include <raylib/rlgl.h>
 #include <math.h>
 #include <stdio.h>
 #include <time.h>
@@ -34,10 +35,18 @@
 #define KEY_ATTACK KEY_ONE
 #define KEY_POTION KEY_TWO
 #define FLASH_PERIOD 0.1f
-#define DIALOGUE_FONT_SIZE 22
+// A hit shows the sprite solid white this long (see the flash shader).
+#define HIT_FLASH_TIME 0.1f
+// Taking a hit shakes the screen this long, by up to this many pixels.
+#define SHAKE_TIME 0.2f
+#define SHAKE_PIXELS 4.0f
+// Every bit of text uses KenPixel, a 12-pixel font, at 24: twice its
+// size, so each font pixel is 2x2 screen pixels like the 2x art. Other
+// sizes would blur or distort it.
+#define UI_FONT_SIZE 24.0f
+#define UI_FONT_SPACING 0.0f
 #define DEFAULT_MAP_PATH "maps/town.map"
 #define ITEM_MARKER_RADIUS 6.0f
-#define HUD_FONT_SIZE 18
 
 // Art: Kenney's Tiny Dungeon and Tiny Town sheets (CC0, see
 // resources/KENNEY-LICENSE.txt): 12 columns of 16x16 tiles, no spacing,
@@ -58,6 +67,17 @@
 #define ART_COIN 93            // tiny-town: gold coin
 #define ART_POTION 115         // tiny-dungeon: red potion
 #define SHOP_ROW_HEIGHT 30.0f
+// Soft shadow under each character's feet.
+#define SHADOW_COLOR ((Color){0, 0, 0, 70})
+#define SHADOW_RADIUS_Y 3.5f
+// Slimes squash and stretch: by this much (fraction of their size) and
+// this fast (radians per second), more while moving than at rest.
+#define SLIME_WOBBLE_MOVING 0.14f
+#define SLIME_WOBBLE_RESTING 0.05f
+#define SLIME_WOBBLE_SPEED_MOVING 12.0f
+#define SLIME_WOBBLE_SPEED_RESTING 4.0f
+// The sword sweeps through this many degrees, centred on the facing.
+#define SWORD_ARC_DEGREES 120.0f
 
 typedef struct {
     Texture2D dungeon;  // id 0 if it failed to load: draw shapes instead
@@ -157,10 +177,12 @@ static void DrawItems(const TileMap *map, float tileSize, const SaveGame *save, 
 }
 
 // Draws an actor as one sheet tile, centered on its (narrower) collision
-// box and bottom-aligned with it (feet on the ground). The art has a single
-// front-facing frame per character, so walking is shown as a small bob on
-// the first walk frame and the sprite mirrors when facing left.
-static void DrawActorSprite(const Actor *actor, Texture2D sheet, int index, Color fallback)
+// box and bottom-aligned with it (feet on the ground), scaled by
+// scaleX/scaleY about its feet. The art has a single front-facing frame
+// per character, so walking is shown as a small bob on the first walk
+// frame and the sprite mirrors when facing left.
+static void DrawActorSpriteScaled(const Actor *actor, Texture2D sheet, int index, Color fallback,
+                                  float scaleX, float scaleY)
 {
     if (sheet.id == 0) {
         Rectangle rec = { actor->position.x, actor->position.y, actor->width, actor->height };
@@ -168,35 +190,59 @@ static void DrawActorSprite(const Actor *actor, Texture2D sheet, int index, Colo
         return;
     }
     float bob = (actor->animFrame == 1) ? -2.0f : 0.0f;
+    float width = ACTOR_SPRITE_SIZE * scaleX;
+    float height = ACTOR_SPRITE_SIZE * scaleY;
     Rectangle dest = {
-        actor->position.x + actor->width / 2.0f - ACTOR_SPRITE_SIZE / 2.0f,
-        actor->position.y + actor->height - ACTOR_SPRITE_SIZE + bob,
-        ACTOR_SPRITE_SIZE,
-        ACTOR_SPRITE_SIZE
+        actor->position.x + actor->width / 2.0f - width / 2.0f,
+        actor->position.y + actor->height - height + bob,
+        width,
+        height
     };
     DrawSheetTile(sheet, index, dest, 0.0f, actor->facing == DIR_LEFT, WHITE);
 }
 
-// The swung sword, centered on its hitbox and rotated to point the way the
-// player faces (the sheet's blade points up).
-static void DrawSword(const Actor *player, const Art *art)
+static void DrawActorSprite(const Actor *actor, Texture2D sheet, int index, Color fallback)
 {
-    Rectangle hitbox = SwordHitbox(player);
+    DrawActorSpriteScaled(actor, sheet, index, fallback, 1.0f, 1.0f);
+}
+
+// A soft oval on the ground under an actor's feet, widthScale times its
+// usual width (a squashed slime casts a wider one).
+static void DrawActorShadow(const Actor *actor, float widthScale)
+{
+    Vector2 feet = { actor->position.x + actor->width / 2.0f, actor->position.y + actor->height - 1.0f };
+    DrawEllipse((int)feet.x, (int)feet.y, actor->width * 0.45f * widthScale, SHADOW_RADIUS_Y,
+                SHADOW_COLOR);
+}
+
+// The swung sword, sweeping clockwise through SWORD_ARC_DEGREES centred on
+// the player's facing as the swing goes from start (progress 0) to end
+// (1), pointing outward from the player (the sheet's blade points up). It
+// moves fast at first and slows at the end. Only the look: what it hits
+// is SwordHitbox, the whole time.
+static void DrawSword(const Actor *player, const Art *art, float progress)
+{
     if (art->dungeon.id == 0) {
-        DrawRectangleRec(hitbox, (Color){220, 225, 240, 255});
+        DrawRectangleRec(SwordHitbox(player), (Color){220, 225, 240, 255});
         return;
     }
-    float rotation = (player->facing == DIR_RIGHT) ? 90.0f
-                   : (player->facing == DIR_DOWN)  ? 180.0f
-                   : (player->facing == DIR_LEFT)  ? 270.0f
-                                                   : 0.0f;
-    Rectangle dest = {
-        hitbox.x + hitbox.width / 2.0f - ACTOR_SPRITE_SIZE / 2.0f,
-        hitbox.y + hitbox.height / 2.0f - ACTOR_SPRITE_SIZE / 2.0f,
-        ACTOR_SPRITE_SIZE,
-        ACTOR_SPRITE_SIZE
+    float facingAngle = (player->facing == DIR_RIGHT) ? 90.0f
+                      : (player->facing == DIR_DOWN)  ? 180.0f
+                      : (player->facing == DIR_LEFT)  ? 270.0f
+                                                      : 0.0f;
+    if (progress < 0.0f) progress = 0.0f;
+    if (progress > 1.0f) progress = 1.0f;
+    float eased = 1.0f - (1.0f - progress) * (1.0f - progress);
+    float angle = facingAngle - SWORD_ARC_DEGREES / 2.0f + SWORD_ARC_DEGREES * eased;
+    float radians = angle * DEG2RAD;
+    float radius = player->width / 2.0f + SWORD_REACH / 2.0f;
+    Vector2 centre = {
+        player->position.x + player->width / 2.0f + radius * sinf(radians),
+        player->position.y + player->height / 2.0f - radius * cosf(radians)
     };
-    DrawSheetTile(art->dungeon, ART_SWORD, dest, rotation, 0, WHITE);
+    Rectangle dest = { centre.x - ACTOR_SPRITE_SIZE / 2.0f, centre.y - ACTOR_SPRITE_SIZE / 2.0f,
+                       ACTOR_SPRITE_SIZE, ACTOR_SPRITE_SIZE };
+    DrawSheetTile(art->dungeon, ART_SWORD, dest, angle, 0, WHITE);
 }
 
 // An NPC as its map-chosen sprite, or the default wizard when it has none
@@ -223,13 +269,98 @@ static int FlashHidden(float timer)
     return timer > 0.0f && fmodf(timer, FLASH_PERIOD * 2.0f) < FLASH_PERIOD;
 }
 
-// Live enemies, blinking while hurt.
-static void DrawEnemies(const Enemy *enemies, int count, const Art *art)
+// Draws with every opaque pixel solid white: the "just got hit" flash. Its
+// id is 0 if the shader couldn't be built, and callers then fall back to
+// blinking.
+typedef struct {
+    Shader shader;
+    int ok;
+} FlashShader;
+
+static FlashShader LoadFlashShader(void)
+{
+    // The same fragment shader in each GLSL dialect raylib may run on.
+    static const char *glsl330 =
+        "#version 330\n"
+        "in vec2 fragTexCoord;\n"
+        "in vec4 fragColor;\n"
+        "uniform sampler2D texture0;\n"
+        "uniform vec4 colDiffuse;\n"
+        "out vec4 finalColor;\n"
+        "void main() {\n"
+        "    float a = texture(texture0, fragTexCoord).a * fragColor.a * colDiffuse.a;\n"
+        "    finalColor = vec4(1.0, 1.0, 1.0, a);\n"
+        "}\n";
+    static const char *glsl100 =
+        "#version 100\n"
+        "precision mediump float;\n"
+        "varying vec2 fragTexCoord;\n"
+        "varying vec4 fragColor;\n"
+        "uniform sampler2D texture0;\n"
+        "uniform vec4 colDiffuse;\n"
+        "void main() {\n"
+        "    float a = texture2D(texture0, fragTexCoord).a * fragColor.a * colDiffuse.a;\n"
+        "    gl_FragColor = vec4(1.0, 1.0, 1.0, a);\n"
+        "}\n";
+    static const char *glsl120 =
+        "#version 120\n"
+        "varying vec2 fragTexCoord;\n"
+        "varying vec4 fragColor;\n"
+        "uniform sampler2D texture0;\n"
+        "uniform vec4 colDiffuse;\n"
+        "void main() {\n"
+        "    float a = texture2D(texture0, fragTexCoord).a * fragColor.a * colDiffuse.a;\n"
+        "    gl_FragColor = vec4(1.0, 1.0, 1.0, a);\n"
+        "}\n";
+    int version = rlGetVersion();
+    const char *source = (version == RL_OPENGL_33 || version == RL_OPENGL_43) ? glsl330
+                       : (version == RL_OPENGL_21) ? glsl120
+                                                   : glsl100;
+    FlashShader flash = { LoadShaderFromMemory(NULL, source), 0 };
+    // On failure raylib hands back its default shader, which draws
+    // normally rather than white.
+    flash.ok = flash.shader.id != 0 && flash.shader.id != rlGetShaderIdDefault();
+    return flash;
+}
+
+// How much a slime is squashed (> 1 is wider and flatter) this frame: a
+// steady wobble, faster and bigger while it moves, and flattened while
+// it's knocked back. Each slime has its own phase so a group doesn't
+// pulse in step.
+static float SlimeSquash(const Enemy *enemy, int index, double time)
+{
+    if (enemy->hurtTimer > ENEMY_HURT_TIME - KNOCKBACK_TIME) return 1.25f;
+    int moving = enemy->actor.animFrame != 0;
+    float amount = moving ? SLIME_WOBBLE_MOVING : SLIME_WOBBLE_RESTING;
+    float speed = moving ? SLIME_WOBBLE_SPEED_MOVING : SLIME_WOBBLE_SPEED_RESTING;
+    return 1.0f + amount * sinf((float)time * speed + (float)index * 1.7f);
+}
+
+// Shadows under every live enemy (drawn before any sprite, so no shadow
+// lands on top of another character).
+static void DrawEnemyShadows(const Enemy *enemies, int count, double time)
+{
+    for (int i = 0; i < count; ++i) {
+        if (!IsEnemyAlive(&enemies[i])) continue;
+        DrawActorShadow(&enemies[i].actor, SlimeSquash(&enemies[i], i, time));
+    }
+}
+
+// Live enemies, squashing and stretching, and flashing white just after a
+// hit (or, without the flash shader, blinking while hurt).
+static void DrawEnemies(const Enemy *enemies, int count, const Art *art, const FlashShader *flash,
+                        double time)
 {
     for (int i = 0; i < count; ++i) {
         const Enemy *enemy = &enemies[i];
-        if (!IsEnemyAlive(enemy) || FlashHidden(enemy->hurtTimer)) continue;
-        DrawActorSprite(&enemy->actor, art->dungeon, ART_SLIME, (Color){90, 200, 110, 255});
+        if (!IsEnemyAlive(enemy)) continue;
+        if (!flash->ok && FlashHidden(enemy->hurtTimer)) continue;
+        float squash = SlimeSquash(enemy, i, time);
+        int white = flash->ok && enemy->hurtTimer > ENEMY_HURT_TIME - HIT_FLASH_TIME;
+        if (white) BeginShaderMode(flash->shader);
+        DrawActorSpriteScaled(&enemy->actor, art->dungeon, ART_SLIME, (Color){90, 200, 110, 255},
+                              squash, 2.0f - squash);
+        if (white) EndShaderMode();
     }
 }
 
@@ -238,7 +369,7 @@ static void DrawEnemies(const Enemy *enemies, int count, const Art *art)
 static void DrawHealth(const PlayerCombat *pc)
 {
     for (int i = 0; i < PLAYER_MAX_HEALTH; ++i) {
-        Rectangle pip = { 10.0f + (float)i * 18.0f, 34.0f, 14.0f, 14.0f };
+        Rectangle pip = { 10.0f + (float)i * 18.0f, 38.0f, 14.0f, 14.0f };
         if (i < pc->health) {
             DrawRectangleRounded(pip, 0.3f, 4, (Color){220, 60, 70, 255});
         } else {
@@ -263,18 +394,24 @@ static void DrawGoldDrops(const GoldDrop *drops, int count, const Art *art)
     }
 }
 
+// HUD text, with a dark drop shadow so it reads over light ground.
+static void DrawHudText(Font font, const char *text, Vector2 position, Color color)
+{
+    DrawTextEx(font, text, (Vector2){ position.x + 2.0f, position.y + 2.0f }, UI_FONT_SIZE,
+               UI_FONT_SPACING, (Color){ 10, 10, 25, 200 });
+    DrawTextEx(font, text, position, UI_FONT_SIZE, UI_FONT_SPACING, color);
+}
+
 // Gold and potions, each as an icon and a count, under the health pips.
 static void DrawPurse(Font font, const SaveGame *save, const Art *art)
 {
-    const Color text = { 220, 220, 230, 220 };
-    Rectangle coin = { 6.0f, 54.0f, 24.0f, 24.0f };
-    Rectangle potion = { 96.0f, 54.0f, 24.0f, 24.0f };
+    const Color text = { 220, 220, 230, 255 };
+    Rectangle coin = { 6.0f, 58.0f, 24.0f, 24.0f };
+    Rectangle potion = { 96.0f, 58.0f, 24.0f, 24.0f };
     if (art->town.id != 0) DrawSheetTile(art->town, ART_COIN, coin, 0.0f, 0, WHITE);
     if (art->dungeon.id != 0) DrawSheetTile(art->dungeon, ART_POTION, potion, 0.0f, 0, WHITE);
-    DrawTextEx(font, TextFormat("%d", save->gold), (Vector2){34.0f, 57.0f},
-               (float)HUD_FONT_SIZE, 1, text);
-    DrawTextEx(font, TextFormat("%d", save->potions), (Vector2){124.0f, 57.0f},
-               (float)HUD_FONT_SIZE, 1, text);
+    DrawHudText(font, TextFormat("%d", save->gold), (Vector2){34.0f, 58.0f}, text);
+    DrawHudText(font, TextFormat("%d", save->potions), (Vector2){124.0f, 58.0f}, text);
 }
 
 // What a shop row says beside the ware's name.
@@ -293,41 +430,42 @@ static const char *WareStatus(const SaveGame *save, const Ware *ware)
 static void DrawShopMenu(Font font, const Shop *shop, int selection, const SaveGame *save,
                          const char *message)
 {
-    const float fontSize = (float)DIALOGUE_FONT_SIZE;
+    const float fontSize = UI_FONT_SIZE;
+    const float spacing = UI_FONT_SPACING;
     const Color dim = { 180, 180, 200, 255 };
     const Color gold = { 240, 200, 60, 255 };
     float rows = (float)shop->wareCount + 1.0f;
     Rectangle box = { 300.0f, 120.0f, (float)SCREEN_WIDTH - 600.0f, 150.0f + rows * SHOP_ROW_HEIGHT };
     DrawRectangleRounded(box, 0.08f, 8, (Color){10, 10, 25, 235});
 
-    DrawTextEx(font, shop->title, (Vector2){box.x + 24.0f, box.y + 20.0f}, fontSize + 4.0f, 1, WHITE);
+    DrawTextEx(font, shop->title, (Vector2){box.x + 24.0f, box.y + 20.0f}, fontSize, spacing, WHITE);
     const char *purse = TextFormat("GOLD: %d", save->gold);
-    Vector2 purseSize = MeasureTextEx(font, purse, fontSize, 1);
+    Vector2 purseSize = MeasureTextEx(font, purse, fontSize, spacing);
     DrawTextEx(font, purse, (Vector2){box.x + box.width - 24.0f - purseSize.x, box.y + 24.0f},
-               fontSize, 1, gold);
+               fontSize, spacing, gold);
 
     for (int i = 0; i <= shop->wareCount; ++i) {
         float y = box.y + 70.0f + (float)i * SHOP_ROW_HEIGHT;
         int selected = (i == selection);
         Color color = selected ? WHITE : dim;
-        if (selected) DrawTextEx(font, ">", (Vector2){box.x + 24.0f, y}, fontSize, 1, gold);
+        if (selected) DrawTextEx(font, ">", (Vector2){box.x + 24.0f, y}, fontSize, spacing, gold);
         if (i == shop->wareCount) {
-            DrawTextEx(font, "Leave", (Vector2){box.x + 48.0f, y}, fontSize, 1, color);
+            DrawTextEx(font, "Leave", (Vector2){box.x + 48.0f, y}, fontSize, spacing, color);
             continue;
         }
         const Ware *ware = &shop->wares[i];
-        DrawTextEx(font, ware->name, (Vector2){box.x + 48.0f, y}, fontSize, 1, color);
+        DrawTextEx(font, ware->name, (Vector2){box.x + 48.0f, y}, fontSize, spacing, color);
         const char *status = WareStatus(save, ware);
-        Vector2 size = MeasureTextEx(font, status, fontSize, 1);
+        Vector2 size = MeasureTextEx(font, status, fontSize, spacing);
         int affordable = CheckPurchase(save, ware) != PURCHASE_NOT_ENOUGH_GOLD;
-        DrawTextEx(font, status, (Vector2){box.x + box.width - 24.0f - size.x, y}, fontSize, 1,
+        DrawTextEx(font, status, (Vector2){box.x + box.width - 24.0f - size.x, y}, fontSize, spacing,
                    affordable ? color : (Color){220, 90, 90, 255});
     }
 
     float footerY = box.y + box.height - 60.0f;
-    if (message[0]) DrawTextEx(font, message, (Vector2){box.x + 24.0f, footerY}, fontSize, 1, gold);
+    if (message[0]) DrawTextEx(font, message, (Vector2){box.x + 24.0f, footerY}, fontSize, spacing, gold);
     DrawTextEx(font, "UP/DOWN CHOOSE   SPACE BUY   ESC LEAVE", (Vector2){box.x + 24.0f, footerY + 30.0f},
-               fontSize - 6.0f, 1, dim);
+               fontSize, spacing, dim);
 }
 
 // The line shown after trying to buy *ware.
@@ -378,23 +516,22 @@ static void DrawDialogueBox(Font font, const Dialogue *dialogue, int currentLine
 
     if (currentLine >= 0 && currentLine < dialogue->lineCount) {
         DrawTextEx(font, dialogue->lines[currentLine], (Vector2){box.x + 20.0f, box.y + 24.0f},
-                   (float)DIALOGUE_FONT_SIZE, 1, WHITE);
+                   UI_FONT_SIZE, UI_FONT_SPACING, WHITE);
     }
-    DrawTextEx(font, "PRESS SPACE", (Vector2){box.x + 20.0f, box.y + box.height - 32.0f},
-               (float)(DIALOGUE_FONT_SIZE - 6), 1, (Color){180, 180, 200, 255});
+    DrawTextEx(font, "PRESS SPACE", (Vector2){box.x + 20.0f, box.y + box.height - 36.0f},
+               UI_FONT_SIZE, UI_FONT_SPACING, (Color){180, 180, 200, 255});
 }
 
 // The "quit?" prompt Esc opens while exploring. Screen-space, like the
 // dialogue box.
 static void DrawQuitPrompt(Font font)
 {
-    const float fontSize = (float)DIALOGUE_FONT_SIZE;
     Rectangle box = { 380.0f, 230.0f, (float)SCREEN_WIDTH - 760.0f, 120.0f };
     DrawRectangleRounded(box, 0.1f, 8, (Color){10, 10, 25, 235});
     DrawTextEx(font, "Quit the game?", (Vector2){box.x + 24.0f, box.y + 24.0f},
-               fontSize + 4.0f, 1, WHITE);
+               UI_FONT_SIZE, UI_FONT_SPACING, WHITE);
     DrawTextEx(font, "Y QUIT   N KEEP PLAYING", (Vector2){box.x + 24.0f, box.y + 72.0f},
-               fontSize - 6.0f, 1, (Color){180, 180, 200, 255});
+               UI_FONT_SIZE, UI_FONT_SPACING, (Color){180, 180, 200, 255});
 }
 
 int main(void)
@@ -457,8 +594,11 @@ int main(void)
 
     // NULL codepoints = all printable ASCII (32-126), so any character a
     // dialogue script or item name uses renders instead of showing as '?'.
-    Font dialogueFont = LoadFontEx(FindFontPath(), 32, NULL, 0);
-    SetTextureFilter(dialogueFont.texture, TEXTURE_FILTER_BILINEAR);
+    // Loaded at exactly the size it's drawn at, with nearest-neighbour
+    // filtering, so the pixel font stays crisp.
+    Font dialogueFont = LoadFontEx(FindFontPath(), (int)UI_FONT_SIZE, NULL, 0);
+    SetTextureFilter(dialogueFont.texture, TEXTURE_FILTER_POINT);
+    FlashShader flash = LoadFlashShader();
 
     float mapWidthPx = (float)map.width * TILE_SIZE;
     float mapHeightPx = (float)map.height * TILE_SIZE;
@@ -483,6 +623,8 @@ int main(void)
     // Set when the player is defeated: closing the defeat message then
     // respawns them at the room's entry point.
     int respawnPending = 0;
+    // > 0 while the screen shakes from a hit on the player.
+    float shakeTimer = 0.0f;
     // Gold dropped in this room; left behind (lost) when the room is left.
     GoldDrop goldDrops[MAX_GOLD_DROPS];
     int goldDropCount = 0;
@@ -576,7 +718,9 @@ int main(void)
             if (IsKeyPressed(KEY_POTION) && DrinkPotion(&save, &playerCombat)) {
                 SaveSaveGame(&save);
             }
-            ResolveContactDamage(&playerCombat, &player, enemies, enemyCount);
+            if (ResolveContactDamage(&playerCombat, &player, enemies, enemyCount)) {
+                shakeTimer = SHAKE_TIME;
+            }
             if (IsPlayerDefeated(&playerCombat)) {
                 activeDialogue.lineCount = 1;
                 snprintf(activeDialogue.lines[0], sizeof(activeDialogue.lines[0]),
@@ -787,6 +931,15 @@ int main(void)
         };
         camera.target = ClampCameraTarget(playerCenter, mapWidthPx, mapHeightPx,
                                            VIEW_WIDTH, VIEW_HEIGHT);
+        // Screen shake after a hit: a random jolt of whole pixels (so the
+        // pixel art stays crisp) that dies down over SHAKE_TIME.
+        camera.offset = (Vector2){ (float)SCREEN_WIDTH / 2.0f, (float)SCREEN_HEIGHT / 2.0f };
+        if (shakeTimer > 0.0f) {
+            int amount = (int)roundf(SHAKE_PIXELS * shakeTimer / SHAKE_TIME);
+            camera.offset.x += (float)GetRandomValue(-amount, amount);
+            camera.offset.y += (float)GetRandomValue(-amount, amount);
+            shakeTimer -= GetFrameTime();
+        }
 
         // Draw
         BeginDrawing();
@@ -796,21 +949,40 @@ int main(void)
         DrawTileMap(&map, TILE_SIZE, camera.target, &art);
         DrawItems(&map, TILE_SIZE, &save, &art);
         DrawGoldDrops(goldDrops, goldDropCount, &art);
+
+        // Shadows first, so none lands on top of another character.
+        double now = GetTime();
+        for (int i = 0; i < npcActorCount; ++i) DrawActorShadow(&npcActors[i], 1.0f);
+        DrawEnemyShadows(enemies, enemyCount, now);
+        DrawActorShadow(&player, 1.0f);
+
         for (int i = 0; i < npcActorCount; ++i) {
             DrawNpc(&npcActors[i], &map.npcs[i], &art);
         }
-        DrawEnemies(enemies, enemyCount, &art);
-        if (!FlashHidden(playerCombat.invulnTimer)) {
+        DrawEnemies(enemies, enemyCount, &art, &flash, now);
+
+        // Just after a hit the player flashes white, then blinks for the
+        // rest of their invulnerability (only blinks without the shader).
+        int playerWhite = flash.ok && playerCombat.invulnTimer > PLAYER_INVULN_TIME - HIT_FLASH_TIME;
+        int playerHidden = !playerWhite && FlashHidden(playerCombat.invulnTimer);
+        int swinging = IsAttacking(&playerCombat);
+        float swingProgress = 1.0f - playerCombat.attackTimer / ATTACK_DURATION;
+        // Swinging upward, the sword is behind the player; otherwise in front.
+        if (swinging && player.facing == DIR_UP) DrawSword(&player, &art, swingProgress);
+        if (!playerHidden) {
+            if (playerWhite) BeginShaderMode(flash.shader);
             DrawActorSprite(&player, art.dungeon, ART_PLAYER, WHITE);
+            if (playerWhite) EndShaderMode();
         }
-        if (IsAttacking(&playerCombat)) {
-            DrawSword(&player, &art);
-        }
+        if (swinging && player.facing != DIR_UP) DrawSword(&player, &art, swingProgress);
         EndMode2D();
 
+#ifndef NDEBUG
+        // Debug builds only; the production build defines NDEBUG.
         DrawFPS(SCREEN_WIDTH - 90, 10);
-        DrawTextEx(dialogueFont, TextFormat("ITEMS: %d", save.itemCount),
-                   (Vector2){10.0f, 10.0f}, (float)HUD_FONT_SIZE, 1, (Color){220, 220, 230, 220});
+#endif
+        DrawHudText(dialogueFont, TextFormat("ITEMS: %d", save.itemCount), (Vector2){10.0f, 8.0f},
+                    (Color){220, 220, 230, 255});
         DrawHealth(&playerCombat);
         DrawPurse(dialogueFont, &save, &art);
 
@@ -837,6 +1009,7 @@ int main(void)
     SaveSaveGame(&save);
 
     // De-Initialization
+    if (flash.ok) UnloadShader(flash.shader);
     UnloadFont(dialogueFont);
     UnloadTexture(art.dungeon);
     UnloadTexture(art.town);

@@ -308,7 +308,7 @@ elif [ "$TEST_MODE" = true ]; then
 elif [ "$FUZZ_MODE" = false ] && [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ]; then
     # Production build with size optimizations
     gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c economy.c fileio.c -o build/main \
-        -Wall -Wextra -Wpedantic -std=c99 -Os -flto \
+        -Wall -Wextra -Wpedantic -std=c99 -Os -flto -DNDEBUG \
         -ffunction-sections -fdata-sections -fomit-frame-pointer \
         -fno-asynchronous-unwind-tables -fno-unwind-tables \
         -Wl,-dead_strip \
