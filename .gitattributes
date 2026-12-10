@@ -1,0 +1,11 @@
+# Check text files out with LF line endings on every platform. Windows
+# git (and GitHub's Windows runners) otherwise convert to CRLF, which
+# breaks the bash build scripts ("$'\r': command not found").
+* text=auto eol=lf
+
+# Binary assets: never touched.
+*.png binary
+*.ttf binary
+*.otf binary
+*.wav binary
+*.ogg binary

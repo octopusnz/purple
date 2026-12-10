@@ -1,6 +1,7 @@
-# Builds, tests and leak-checks the game on Linux and macOS, and lints the
-# scripts and this workflow. The steps call the same build scripts used
-# locally, so a failure here can be reproduced with the same command.
+# Builds, tests and leak-checks the game on Linux and macOS, builds and
+# analyses it on Windows, and lints the scripts and this workflow. The
+# steps call the same build scripts used locally, so a failure here can be
+# reproduced with the same command.
 name: CI
 
 on:
@@ -31,7 +32,7 @@ jobs:
           if ! command -v shellcheck >/dev/null; then
             sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
           fi
-          shellcheck compile.sh compile-mac.sh tools/leakcheck.sh tools/ci/install-deps.sh
+          shellcheck compile.sh compile-mac.sh compile-windows.sh tools/leakcheck.sh tools/ci/install-deps.sh
 
       - name: actionlint
         run: |
@@ -97,5 +98,40 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: macos-logs
+          path: logs/
+          if-no-files-found: ignore
+
+  # The tests and leak checks aren't ported to Windows yet, so this job
+  # builds the game and runs the strict-warnings + analyzer debug build.
+  windows:
+    name: Windows (build, analysis)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: msys2 {0}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: git
+
+      - name: Install dependencies
+        run: tools/ci/install-deps.sh
+
+      - name: Production build
+        run: ./compile-windows.sh
+
+      - name: Debug build and static analysis
+        run: ./compile-windows.sh --debug
+
+      - name: Upload logs
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: windows-logs
           path: logs/
           if-no-files-found: ignore

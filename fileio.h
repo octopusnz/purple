@@ -49,7 +49,8 @@ int SplitFields(char *line, char delim, char **fields, int count);
 // non-empty. Returns 1 on success; dst is untouched on failure.
 int CopyBoundedString(char *dst, size_t size, const char *src);
 
-// The per-user data directory: "$HOME/.purple", or "." when HOME is unset
+// The per-user data directory: "$HOME/.purple" ("%APPDATA%/purple" on
+// Windows), or "." when neither is set
 // or empty. Returns a static buffer.
 const char *GetDataDir(void);
 

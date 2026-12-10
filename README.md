@@ -14,7 +14,7 @@ the shops, with progress saved automatically.
 - GCC 15.2.0 or Clang (for compilation)
 - Raylib library
 - Unity test framework (for running tests)
-- Linux or macOS:
+- Linux, macOS or Windows:
   - **Linux**: use `compile.sh`
   - **macOS** (Apple Silicon, Homebrew): use `compile-mac.sh`, which takes the same
     options. Install dependencies with `brew install raylib gcc llvm` (`llvm` provides
@@ -22,6 +22,14 @@ the shops, with progress saved automatically.
     optional. Valgrind isn't available on Apple Silicon, so debug mode skips it
     (AddressSanitizer covers memory errors). Debug mode prints a "Skipping" line for any
     missing tool.
+  - **Windows** (early support): use `compile-windows.sh` from the **MSYS2 UCRT64**
+    shell, with MinGW-w64 GCC. Install [MSYS2](https://www.msys2.org/), open "MSYS2
+    UCRT64", and run `tools/ci/install-deps.sh` to install GCC, CMake, cppcheck and
+    raylib. It supports the production build (`build/main.exe`, self-contained) and
+    `--debug` (strict warnings, GCC's analyzer and cppcheck). The unit tests, leak
+    checks and fuzzers aren't ported yet, since the tests use POSIX-only APIs. Saves go
+    to `%APPDATA%\purple`. To cross-compile from Linux or macOS, set
+    `CC=x86_64-w64-mingw32-gcc` and `RAYLIB_PREFIX` to a Windows build of raylib.
 
 ## Building
 
@@ -68,7 +76,7 @@ to pick one yourself. The report is saved under `logs/leaks_*.log`.
 Every push to `main` and every pull request runs [.github/workflows/ci.yml](.github/workflows/ci.yml):
 a lint job (shellcheck, actionlint, the Python map generator), then the production
 build, unit tests and leak checks on Linux (Valgrind and LeakSanitizer) and macOS
-(`leaks`). `tools/ci/install-deps.sh` installs the pinned raylib and Unity versions
+(`leaks`), and the production and debug (analysis) builds on Windows. `tools/ci/install-deps.sh` installs the pinned raylib and Unity versions
 on a fresh machine.
 
 To check workflow changes before pushing them (`brew install actionlint act`, with
@@ -79,7 +87,7 @@ actionlint                                                        # syntax, expr
 act push -j linux -P ubuntu-24.04=catthehacker/ubuntu:act-24.04   # run the Linux job locally
 ```
 
-act runs only the Linux jobs; the macOS job runs on GitHub.
+act runs only the Linux jobs; the macOS and Windows jobs run on GitHub.
 
 ### Fuzz Testing
 
@@ -279,6 +287,7 @@ purple/
 ├── resource.c/h             # Resource file discovery with fallback paths
 ├── compile.sh               # Linux build script (production/debug/test/leaks/fuzz modes)
 ├── compile-mac.sh           # macOS (Homebrew) build script, same modes
+├── compile-windows.sh       # Windows (MSYS2 UCRT64) build script: production and debug
 ├── .clang-tidy              # clang-tidy checks and the project headers it lints
 ├── .github/workflows/ci.yml  # CI: lint, then build/test/leak-check on Linux and macOS
 ├── tools/ci/install-deps.sh # Installs the toolchain, raylib and Unity on a fresh machine (CI)
@@ -405,7 +414,7 @@ All logs are saved to `logs/` directory with timestamps.
 ## Save Game
 
 Progress (current room, spawn tile, gold, potions, and collected items) is stored at
-`$HOME/.purple/save.txt` and loaded automatically on launch; see `savegame.c/h`.
+`$HOME/.purple/save.txt` (`%APPDATA%\purple\save.txt` on Windows) and loaded automatically on launch; see `savegame.c/h`.
 Saves are written atomically (to `save.txt.tmp`, then renamed into place), so a crash
 mid-save keeps the previous save. A saved spawn that no longer fits the map (out of
 bounds or on a solid tile) is replaced with a walkable one on load.

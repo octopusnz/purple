@@ -21,7 +21,16 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#ifdef _WIN32
+// Only this file needs the Win32 API (for MoveFileExA), and it includes no
+// raylib header, so windows.h can't clash with raylib's names here.
+#define WIN32_LEAN_AND_MEAN
+#include <direct.h>   // _mkdir
+#include <io.h>       // _commit, _fileno
+#include <windows.h>  // MoveFileExA
+#else
 #include <unistd.h>
+#endif
 
 int ReadLine(FILE *fp, char *line, size_t size)
 {
@@ -124,6 +133,15 @@ int CopyBoundedString(char *dst, size_t size, const char *src)
 const char *GetDataDir(void)
 {
     static char dir[512];
+#ifdef _WIN32
+    // Windows keeps per-user app data under %APPDATA% (HOME is usually
+    // unset there); forward slashes are fine in Windows paths.
+    const char *appData = getenv("APPDATA");
+    if (appData && appData[0] != '\0') {
+        snprintf(dir, sizeof(dir), "%s/purple", appData);
+        return dir;
+    }
+#endif
     const char *home = getenv("HOME");
     if (home && home[0] != '\0') {
         snprintf(dir, sizeof(dir), "%s/.purple", home);
@@ -149,7 +167,11 @@ void EnsureDataDirExists(void)
     const char *dir = GetDataDir();
     struct stat st;
     if (stat(dir, &st) == 0 && S_ISDIR(st.st_mode)) return;
+#ifdef _WIN32
+    (void)_mkdir(dir);  // best effort; a failure surfaces at fopen
+#else
     (void)mkdir(dir, 0700);  // best effort; a failure surfaces at fopen
+#endif
 }
 
 FILE *BeginAtomicWrite(const char *path, char *tmpPath, size_t tmpSize)
@@ -172,9 +194,21 @@ int CommitAtomicWrite(FILE *fp, const char *tmpPath, const char *path)
     // Flush and sync before the rename: without fsync, a power loss or OS
     // crash can persist the rename before the data, leaving an empty file
     // where the previous save used to be.
+#ifdef _WIN32
+    int failed = ferror(fp) || fflush(fp) != 0 || _commit(_fileno(fp)) != 0;
+    if (fclose(fp) != 0) failed = 1;
+    // Windows' rename() refuses to replace an existing file, so every save
+    // after the first would fail; MoveFileExA can replace it, and
+    // WRITE_THROUGH returns only once the move is on disk.
+    if (!failed && MoveFileExA(tmpPath, path,
+                               MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        return 1;
+    }
+#else
     int failed = ferror(fp) || fflush(fp) != 0 || fsync(fileno(fp)) != 0;
     if (fclose(fp) != 0) failed = 1;
     if (!failed && rename(tmpPath, path) == 0) return 1;
+#endif
     (void)remove(tmpPath);
     return 0;
 }

@@ -6,8 +6,9 @@
 #    SPDX-License-Identifier: MIT
 #    File: tools/ci/install-deps.sh
 #    Description: Installs the build dependencies (toolchain, raylib,
-#                 Unity) on a fresh Linux or macOS machine, such as a CI
-#                 runner, at the versions the project is developed with
+#                 Unity) on a fresh Linux, macOS or Windows (MSYS2 UCRT64)
+#                 machine, such as a CI runner, at the versions the
+#                 project is developed with
 #=========================================================================
 
 set -euo pipefail
@@ -16,8 +17,12 @@ RAYLIB_VERSION="6.0"
 UNITY_VERSION="v2.6.1"
 
 # Root in containers (no sudo there); sudo on CI runners and desktops.
+# MSYS2 on Windows has no sudo and needs none.
 SUDO=""
-if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi
+case "$(uname -s)" in
+    MINGW*|UCRT*|CLANG*|MSYS*) ;;
+    *) if [ "$(id -u)" -ne 0 ]; then SUDO="sudo"; fi ;;
+esac
 
 WORK_DIR="$(mktemp -d)"
 trap 'rm -rf "$WORK_DIR"' EXIT
@@ -26,12 +31,13 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 # tests against the same version.
 build_raylib() {
     local prefix="$1" shared="$2"
+    shift 2  # any further arguments go to cmake (e.g. a generator)
     echo "Building raylib $RAYLIB_VERSION into $prefix..."
     git clone --quiet --depth 1 --branch "$RAYLIB_VERSION" \
         https://github.com/raysan5/raylib.git "$WORK_DIR/raylib"
     cmake -S "$WORK_DIR/raylib" -B "$WORK_DIR/raylib/build" \
         -DCMAKE_BUILD_TYPE=Release -DBUILD_EXAMPLES=OFF \
-        -DBUILD_SHARED_LIBS="$shared" -DCMAKE_INSTALL_PREFIX="$prefix" >/dev/null
+        -DBUILD_SHARED_LIBS="$shared" -DCMAKE_INSTALL_PREFIX="$prefix" "$@" >/dev/null
     cmake --build "$WORK_DIR/raylib/build" --parallel >/dev/null
     $SUDO cmake --install "$WORK_DIR/raylib/build" >/dev/null
     # The sources include <raylib/raylib.h> (and <raylib/rlgl.h>), but
@@ -79,6 +85,24 @@ case "$(uname -s)" in
         # Static, like a source-built raylib on the dev machine.
         build_raylib "$(brew --prefix)" OFF
         install_unity "$(brew --prefix)"
+        ;;
+    MINGW*|UCRT*|CLANG*)
+        # An MSYS2 compiler shell (UCRT64 recommended): MINGW_PREFIX is its
+        # install root (/ucrt64) and MINGW_PACKAGE_PREFIX its package names.
+        echo "Installing packages..."
+        pacman -S --needed --noconfirm --noprogressbar \
+            git \
+            "${MINGW_PACKAGE_PREFIX}-gcc" \
+            "${MINGW_PACKAGE_PREFIX}-cmake" \
+            "${MINGW_PACKAGE_PREFIX}-ninja" \
+            "${MINGW_PACKAGE_PREFIX}-cppcheck" >/dev/null
+        # Static, so compile-windows.sh's -static main.exe needs no DLLs.
+        # (Unity isn't installed: the tests aren't ported to Windows yet.)
+        build_raylib "$MINGW_PREFIX" OFF -G Ninja
+        ;;
+    MSYS*)
+        echo "Run this from the MSYS2 UCRT64 shell, not the plain MSYS shell." >&2
+        exit 1
         ;;
     *)
         echo "Unsupported platform: $(uname -s)" >&2
