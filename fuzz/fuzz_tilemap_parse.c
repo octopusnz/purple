@@ -15,7 +15,7 @@
       - Missing/misspelled TILES, COLLISION, WARPS, NPCS, or ITEMS markers
       - Rows with too few/too many columns, non-numeric cells, out-of-range
         values (>255 for TILES, anything but 0/1 for COLLISION)
-      - Malformed WARPS/NPCS/ITEMS/ENEMIES sections: bad count, missing fields,
+      - Malformed WARPS/NPCS/ITEMS/ENEMIES/AMBIENT sections: bad count, missing fields,
         non-numeric or negative coordinates/itemId, an out-of-bounds tile,
         an empty destMap/dialogueFile/itemName
       - Lines longer than the parser's line buffer (truncation path)
@@ -43,6 +43,7 @@
          enemy spawn is inside the map with a known type
       10. Every tile, overlay and NPC sprite id is within
           [0, TILEMAP_MAX_TILE_ID]
+      11. map.ambient is a known AmbientKind (AMBIENT_NONE on failure)
 ========================================================================= */
 
 #include <stdint.h>
@@ -183,6 +184,13 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     for (int i = 0; i < map.npcCount; ++i) {
         if (map.npcs[i].sprite < 0 || map.npcs[i].sprite > TILEMAP_MAX_TILE_ID) __builtin_trap();
     }
+
+    /* ----- Invariant 11: the ambience is one the renderer knows ----- */
+    if (map.ambient != AMBIENT_NONE && map.ambient != AMBIENT_BUTTERFLIES &&
+        map.ambient != AMBIENT_FIREFLIES && map.ambient != AMBIENT_DUST) {
+        __builtin_trap();
+    }
+    if (map.width == 0 && map.ambient != AMBIENT_NONE) __builtin_trap();
 
     return 0;
 }

@@ -5,15 +5,17 @@
     SPDX-License-Identifier: MIT
     See LICENSE.txt for 3rd party library and other resource licenses.
     File: fuzz_combat.c
-    Description: Coverage-guided fuzz testing for the combat and gold rules
+    Description: Coverage-guided fuzz testing for the combat and gold
+                 rules, strolling NPCs, and particles
 
     Runs fuzzer-chosen frames of play through the same per-frame steps as
     main.c's exploring state (combat timers, facing, attack, movement with
-    knockback, enemy AI, sword hits, gold drops and pickup, potions, contact
-    damage) on a small fixed map
-    with walls and one NPC blocker. Enemy spawn tiles, the wander seed, each
-    frame's input, and each frame's delta time (including NaN/Inf/negative)
-    come from the input.
+    knockback, NPC strolling, enemy AI, sword hits, gold drops and pickup,
+    potions, contact damage, footstep dust, splats, sparkles and ambient
+    particles) on a small fixed map with walls, one fixed blocker and two
+    strolling NPCs. Enemy spawn tiles, the wander seed (which also picks the
+    ambience), each frame's input, and each frame's delta time (including
+    NaN/Inf/negative) come from the input.
 
     Input layout:
       [0]       bits 0-6: enemy count (mod TILEMAP_MAX_ENEMIES + 1);
@@ -43,6 +45,12 @@
          live one never is
      10. Two live enemies that didn't overlap at the start of a frame
          don't overlap at its end (they block each other)
+     11. NPCs stay finite, out of solid tiles and within NPC_LEASH of home,
+         with a nonzero RNG and a sane wander timer, and their strolling
+         never walks one into the player, a live enemy, the fixed blocker
+         or another NPC it wasn't already touching
+     12. Particles stay within MAX_PARTICLES, finite, younger than their
+         life, with an alpha in [0, 1]
 ========================================================================= */
 
 #include <stdint.h>
@@ -51,6 +59,8 @@
 #include "../combat.h"
 #include "../economy.h"
 #include "../game.h"
+#include "../npc.h"
+#include "../particles.h"
 
 #define MAP_W 10
 #define MAP_H 10
@@ -76,6 +86,17 @@ int LLVMFuzzerInitialize(int *argc, char ***argv)
     s_map.collision[5][3] = 1;
     Vector2 npc = TileSpawnPosition(6, 6);
     s_blocker = (Rectangle){ npc.x, npc.y, PLAYER_SIZE, PLAYER_SIZE };
+    // Two strolling townsfolk (tiny-dungeon people, keeping no shop).
+    const int npcTiles[2][2] = { {2, 7}, {7, 2} };
+    for (int i = 0; i < 2; ++i) {
+        Npc *n = &s_map.npcs[s_map.npcCount++];
+        n->tileX = npcTiles[i][0];
+        n->tileY = npcTiles[i][1];
+        n->sprite = 2100;
+        strcpy(n->dialogueFile, "dialogue/fuzz.txt");
+    }
+    // A warp beside one of them, which it must never step onto.
+    s_map.warps[s_map.warpCount++] = (Warp){ .triggerX = 3, .triggerY = 7, .destMap = "maps/x.map" };
     return 0;
 }
 
@@ -128,6 +149,12 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 
     Enemy enemies[TILEMAP_MAX_ENEMIES];
     int enemyCount = SpawnEnemies(&map, enemies, TILEMAP_MAX_ENEMIES, seed);
+    NpcActor npcs[TILEMAP_MAX_NPCS];
+    int npcCount = SpawnNpcActors(&map, npcs, TILEMAP_MAX_NPCS, seed ^ 0x9e3779b9u);
+    if (npcCount != map.npcCount) __builtin_trap();
+    static ParticleSystem ps;
+    InitParticles(&ps, seed);
+    AmbientKind ambient = (AmbientKind)(seed % 4u);
     if (enemyCount < 0 || enemyCount > map.enemyCount) __builtin_trap();
 
     Actor player = {
@@ -181,11 +208,88 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         // Unclamped dt on purpose: the combat functions must clamp
         // movement themselves (main.c also clamps before calling them).
         PlayerCombatMovement(&pc, inputDx, inputDy, dt, &dx, &dy);
-        MoveActorWithBlockers(&player, dx, dy, &map, TILE_SIZE, &s_blocker, 1);
-        UpdateEnemies(enemies, enemyCount, &player, &map, &s_blocker, 1, dt);
+        // The fixed blocker, then the NPCs where they stand.
+        Rectangle solids[1 + TILEMAP_MAX_NPCS];
+        solids[0] = s_blocker;
+        for (int i = 0; i < npcCount; ++i) solids[1 + i] = Box(&npcs[i].actor);
+        Vector2 playerBefore = player.position;
+        MoveActorWithBlockers(&player, dx, dy, &map, TILE_SIZE, solids, 1 + npcCount);
+        EmitFootDust(&ps, &player, player.position.x != playerBefore.x ||
+                                   player.position.y != playerBefore.y, dt);
+
+        // NPCs stroll, blocked by the player, live enemies, the fixed
+        // blocker and each other.
+        Rectangle npcBlockers[TILEMAP_MAX_ENEMIES + 1];
+        int npcBlockerCount = 0;
+        npcBlockers[npcBlockerCount++] = Box(&player);
+        for (int i = 0; i < enemyCount && npcBlockerCount < TILEMAP_MAX_ENEMIES; ++i) {
+            if (IsEnemyAlive(&enemies[i])) npcBlockers[npcBlockerCount++] = Box(&enemies[i].actor);
+        }
+        npcBlockers[npcBlockerCount++] = s_blocker;
+        NpcActor npcsBefore[TILEMAP_MAX_NPCS];
+        memcpy(npcsBefore, npcs, sizeof(NpcActor) * (size_t)npcCount);
+        UpdateNpcActors(npcs, npcCount, &player, &map, npcBlockers, npcBlockerCount, dt);
+        for (int i = 0; i < npcCount; ++i) {
+            const NpcActor *n = &npcs[i];
+            /* ----- Invariant 11 ----- */
+            CheckInWalkableSpace(&n->actor);
+            if (fabsf(n->actor.position.x - n->home.x) > NPC_LEASH + 0.001f ||
+                fabsf(n->actor.position.y - n->home.y) > NPC_LEASH + 0.001f) {
+                __builtin_trap();
+            }
+            if (n->rng == 0u || !isfinite(n->wanderTimer) || n->wanderTimer > 3.0f) __builtin_trap();
+            Rectangle was = Box(&npcsBefore[i].actor);
+            Rectangle now = Box(&n->actor);
+            for (int b = 0; b < npcBlockerCount; ++b) {
+                if (!BoxesOverlap(was, npcBlockers[b]) && BoxesOverlap(now, npcBlockers[b])) {
+                    __builtin_trap();
+                }
+            }
+            for (int j = 0; j < npcCount; ++j) {
+                if (j == i) continue;
+                if (!BoxesOverlap(was, Box(&npcsBefore[j].actor)) &&
+                    BoxesOverlap(now, Box(&npcs[j].actor))) {
+                    __builtin_trap();
+                }
+            }
+            for (int w = 0; w < map.warpCount; ++w) {
+                Rectangle door = { (float)map.warps[w].triggerX * TILE_SIZE,
+                                   (float)map.warps[w].triggerY * TILE_SIZE, TILE_SIZE, TILE_SIZE };
+                if (!BoxesOverlap(was, door) && BoxesOverlap(now, door)) __builtin_trap();
+            }
+        }
+        for (int i = 0; i < npcCount; ++i) solids[1 + i] = Box(&npcs[i].actor);
+
+        UpdateEnemies(enemies, enemyCount, &player, &map, solids, 1 + npcCount, dt);
+        int wasAlive[TILEMAP_MAX_ENEMIES];
+        for (int i = 0; i < enemyCount; ++i) wasAlive[i] = IsEnemyAlive(&enemies[i]);
         ResolveSwordHits(&pc, &player, enemies, enemyCount);
+        for (int i = 0; i < enemyCount; ++i) {
+            if (wasAlive[i] && !IsEnemyAlive(&enemies[i])) {
+                Vector2 c = { enemies[i].actor.position.x + 12.0f, enemies[i].actor.position.y + 12.0f };
+                EmitBurst(&ps, PARTICLE_SPLAT, c, 14, 90.0f, 0.45f);
+            }
+        }
         DropGoldFromDefeated(enemies, enemyCount, drops, &dropCount, MAX_GOLD_DROPS);
-        CollectGoldDrops(drops, &dropCount, Box(&player), &save);
+        if (CollectGoldDrops(drops, &dropCount, Box(&player), &save) > 0) {
+            Vector2 c = { player.position.x + 12.0f, player.position.y + 12.0f };
+            EmitBurst(&ps, PARTICLE_SPARKLE, c, 8, 40.0f, 0.5f);
+        }
+        UpdateParticles(&ps, dt);
+        UpdateAmbient(&ps, ambient, (Rectangle){ player.position.x - 300.0f, player.position.y - 150.0f,
+                                                 600.0f, 300.0f });
+        /* ----- Invariant 12 ----- */
+        if (ps.count < 0 || ps.count > MAX_PARTICLES) __builtin_trap();
+        for (int i = 0; i < ps.count; ++i) {
+            const Particle *p = &ps.particles[i];
+            if (!isfinite(p->position.x) || !isfinite(p->position.y) ||
+                !isfinite(p->velocity.x) || !isfinite(p->velocity.y)) {
+                __builtin_trap();
+            }
+            if (!(p->age >= 0.0f && p->age < p->life)) __builtin_trap();
+            float alpha = ParticleAlpha(p);
+            if (!(alpha >= 0.0f && alpha <= 1.0f)) __builtin_trap();
+        }
         int drank = (input & 16u) ? DrinkPotion(&save, &pc) : 0;
         ResolveContactDamage(&pc, &player, enemies, enemyCount);
 

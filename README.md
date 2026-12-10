@@ -110,6 +110,15 @@ After building, run the game:
 - A hit flashes the slime or player solid white (a small shader in `main.c`; without
   shader support they blink instead), and getting hit shakes the screen. The sword
   sweeps through an arc as you swing
+- The world moves around you: townsfolk stroll about near their spot (never more than
+  a tile away, and never onto a door or an item), stop and look at you when you come
+  close, and shift their weight while standing. Shopkeepers stay behind their counters
+  and signposts stay put (`npc.c`)
+- Each map has its own ambience, named in an optional `AMBIENT` section at the end of
+  its file: butterflies flutter over the town, fireflies drift through the Old Wood
+  (which lies in the canopy's shade), and dust motes hang in the air indoors. Walking
+  kicks up dust, a defeated slime bursts into droplets, and picked-up gold sparkles
+  (`particles.c`)
 - The FPS counter shows only in debug builds (production builds define `NDEBUG`)
 - Every building can be entered: three shops (Tilly's General Store, Brannoc's Smithy
   and the Violet Phial apothecary) and seven homes, each with someone inside to talk
@@ -120,7 +129,7 @@ After building, run the game:
   in `game.c`)
 - Over twenty townsfolk and the signposts can be talked to: face one and press Space;
   press Space again to advance each line and close the dialogue box. People turn to face
-  you when you talk to them from the side
+  you when you talk to them
 - Each person has several conversations. The first time you talk to someone in a session
   they say their first one (introductions and hints), and after that a different one at
   random each time, never the same twice in a row. Signs always say the same thing
@@ -149,8 +158,8 @@ After building, run the game:
   `combat.h`. Speeds are pixels per second, so the game plays at the same pace at any frame
   rate. A frame counts for at most 0.05 s (`MAX_FRAME_TIME`): below 20 FPS the game slows
   down rather than letting anything jump through a wall
-- Each map places its enemies in an optional `ENEMIES` section at the end of the file, one
-  `tileX,tileY,slime` line per enemy after a count (see `tilemap.h`)
+- Each map places its enemies in an optional `ENEMIES` section near the end of the file,
+  one `tileX,tileY,slime` line per enemy after a count (see `tilemap.h`)
 
 ### Gold and shops
 
@@ -178,7 +187,9 @@ Maps are text files (format documented in `tilemap.h`). Their tile, overlay and 
 sprite cells are art ids: `1000 + n` is Tiny Town tile `n` and `2000 + n` is Tiny
 Dungeon tile `n` (`n = row × 12 + column`; see `DecodeTileArt` in `game.h`), and `0`
 means nothing. Each cell draws its ground art (`TILES`) with optional overlay art
-(`OVERLAY`: trees, fences, furniture) on top; `COLLISION` says what's solid.
+(`OVERLAY`: trees, fences, furniture) on top; `COLLISION` says what's solid. A last,
+optional `AMBIENT` section names the map's ambience: `butterflies`, `fireflies` or
+`dust`.
 
 The shipped maps are generated, not hand-edited. `tools/mapgen/layouts.py` describes the
 town as an ASCII grid (roads, fences, trees, gardens) plus lists of buildings, NPCs, items
@@ -206,6 +217,10 @@ purple/
 ├── economy.c/h              # Window-independent gold rules (drops, shops, buying, potions)
 ├── combat.c/h               # Window-independent combat rules (health, sword, knockback,
 │                             # invulnerability, enemy AI)
+├── npc.c/h                  # Window-independent NPC behaviour (strolling, noticing the
+│                             # player, who the player is talking to)
+├── particles.c/h            # Window-independent particles (footstep dust, splats,
+│                             # sparkles, ambient butterflies/fireflies/dust motes)
 ├── fileio.c/h               # Shared text-file helpers: line reading, strict int/field
 │                             # parsing, data directory, atomic (crash-safe) file writes
 ├── actor.c/h                # Actor movement and tile collision resolution
@@ -221,7 +236,7 @@ purple/
 │   ├── corpus/              # Fuzzing corpus, kept between runs (local only, git-ignored)
 │   ├── fuzz_actor_move.c          # Actor movement/collision fuzzer
 │   ├── fuzz_actor_animation.c     # Actor walk-cycle animation fuzzer
-│   ├── fuzz_combat.c              # Combat and gold rules fuzzer (frames of play)
+│   ├── fuzz_combat.c              # Combat, gold, NPC and particle fuzzer (frames of play)
 │   ├── fuzz_tilemap_parse.c       # Tile map file parser fuzzer (all sections)
 │   ├── fuzz_dialogue_parse.c      # Dialogue script parser fuzzer
 │   ├── fuzz_savegame_load.c       # Save-game file parser fuzzer
@@ -248,19 +263,24 @@ purple/
 
 ### Unit Tests
 
-The project includes 285 unit tests covering:
+The project includes 304 unit tests covering:
 
 - Actor movement, tile collision resolution, corner assist through doorways, and
   walk-cycle animation
 - Combat: sword timing and reach, damage and invulnerability, knockback, enemy chasing and
   wandering, slimes blocking each other, the same pace at any frame rate, and no step long
   enough to skip a wall
+- NPCs: who strolls (people) and who doesn't (signposts, shopkeepers), staying within a
+  tile of home, never stepping onto doors or items or into anyone, stopping to look at a
+  nearby player, and finding who the player faces
+- Particles: capacity and bad input, bursts spreading and settling, footstep dust only
+  while walking, ambient particles kept stocked in view, and fading in and out
 - Gold and shops: gold drops and pickup, the gold cap, buying (affordability, one-off
   wares, full potions/items), potions, and the steel sword's damage
 - Tile map parsing, including art ids, the optional `OVERLAY` grid, the `WARPS` (room
-  transition), `NPCS` (with optional sprites and shops), `ITEMS`, and optional `ENEMIES` sections
-  (valid and malformed input)
-- The shipped maps: only known art, slimes only in the Old Wood and away from its
+  transition), `NPCS` (with optional sprites and shops), `ITEMS`, and optional `ENEMIES`
+  and `AMBIENT` sections (valid and malformed input)
+- The shipped maps: only known art, each map's ambience, slimes only in the Old Wood and away from its
   entrance, every shopkeeper runs a real shop, every NPC's dialogue loads (people have
   at least three conversations, signs one) and they can be reached, every door lands on
   open ground and has a way back, every shop and home can be entered from town, a new
@@ -290,10 +310,12 @@ Seven libFuzzer targets provide coverage-guided testing:
    against a tile map
 2. **fuzz_actor_animation**: Tests the walk-cycle animation state machine
 3. **fuzz_combat**: Plays fuzzer-chosen frames (movement, attacks, potions, odd frame
-   times) against enemies and checks health, timers, knockback, gold drops and pickup,
-   that nothing ends up in a wall, and that slimes never move into one another
+   times) against enemies and strolling NPCs and checks health, timers, knockback, gold
+   drops and pickup, that nothing ends up in a wall, that slimes never move into one
+   another, that NPCs stay on their leash and never walk into anyone or onto a door, and
+   that particles stay bounded and finite
 4. **fuzz_tilemap_parse**: Tests the tile map file parser (including the `OVERLAY`,
-   `WARPS`, `NPCS`, `ITEMS`, and `ENEMIES` sections) against malformed input
+   `WARPS`, `NPCS`, `ITEMS`, `ENEMIES` and `AMBIENT` sections) against malformed input
 5. **fuzz_dialogue_parse**: Tests the dialogue script parser (one conversation or
    several) against malformed input, and checks conversation choice on what it parses
 6. **fuzz_savegame_load**: Tests the save-game file parser against malformed input

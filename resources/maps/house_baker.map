@@ -35,3 +35,5 @@ NPCS
 6,3,dialogue/baker_mum.txt,2088
 ITEMS
 0
+AMBIENT
+dust

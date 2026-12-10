@@ -18,6 +18,8 @@
 #include "../economy.h"
 #include "../fileio.h"
 #include "../game.h"
+#include "../npc.h"
+#include "../particles.h"
 #include "../resource.h"
 #include "../savegame.h"
 #include "../tilemap.h"
@@ -2340,6 +2342,45 @@ void test_LoadTileMap_FailedEnemiesClearsMap(void) {
     TEST_ASSERT_EQUAL_INT(0, map.enemyCount);
 }
 
+// ==================== Map AMBIENT section ====================
+
+static AmbientKind LoadedAmbient(const char *tail) {
+    char content[256];
+    snprintf(content, sizeof(content), MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n0\n%s", tail);
+    const char *path = WriteTempMapFile(content);
+    TEST_ASSERT_NOT_NULL(path);
+    TileMap map;
+    TEST_ASSERT_TRUE_MESSAGE(LoadTileMap(&map, path), tail);
+    return map.ambient;
+}
+
+void test_LoadTileMap_ParsesAmbientSection(void) {
+    TEST_ASSERT_EQUAL_INT(AMBIENT_NONE, LoadedAmbient(""));
+    TEST_ASSERT_EQUAL_INT(AMBIENT_BUTTERFLIES, LoadedAmbient("AMBIENT\nbutterflies\n"));
+    TEST_ASSERT_EQUAL_INT(AMBIENT_DUST, LoadedAmbient("\nAMBIENT\ndust\n\n"));
+    // After an ENEMIES section, which still loads.
+    TEST_ASSERT_EQUAL_INT(AMBIENT_FIREFLIES,
+                          LoadedAmbient("ENEMIES\n1\n0,0,slime\nAMBIENT\nfireflies\n"));
+}
+
+void test_LoadTileMap_RejectsMalformedAmbient(void) {
+    const char *bad[] = {
+        "AMBIENT\n",                          // missing kind
+        "AMBIENT\nrain\n",                    // unknown kind
+        "AMBIENT\nButterflies\n",             // kind names are case-sensitive
+        "AMBIENT\ndust dust\n",               // extra text
+        "AMBIENT\n\ndust\n",                  // the kind goes on the next line
+        "AMBIENT\ndust\nmore\n",              // trailing text after AMBIENT
+        "AMBIENT\ndust\nENEMIES\n0\n",        // AMBIENT comes after ENEMIES
+        "AMBIENT\ndust\nAMBIENT\ndust\n",     // only once
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        char content[256];
+        snprintf(content, sizeof(content), MAP_PREFIX "WARPS\n0\nNPCS\n0\nITEMS\n0\n%s", bad[i]);
+        TEST_ASSERT_FALSE_MESSAGE(LoadMapText(content), bad[i]);
+    }
+}
+
 // ---- Shipped maps: the town and its shops ----
 
 static const char *const SHIPPED_MAPS[] = {
@@ -2381,6 +2422,18 @@ void test_ShippedMaps_UseOnlyKnownArt(void) {
             TEST_ASSERT_NOT_EQUAL_MESSAGE(ART_SHEET_NONE,
                 DecodeTileArt(map.npcs[i].sprite, NULL), map.npcs[i].dialogueFile);
         }
+    }
+}
+
+void test_ShippedMaps_EachHasItsAmbience(void) {
+    // Butterflies in town, fireflies in the Old Wood, dust in every room.
+    for (size_t i = 0; i < SHIPPED_MAP_COUNT; ++i) {
+        static TileMap map;
+        LoadShippedMap(&map, SHIPPED_MAPS[i]);
+        AmbientKind want = strcmp(SHIPPED_MAPS[i], "maps/town.map") == 0 ? AMBIENT_BUTTERFLIES
+                         : strcmp(SHIPPED_MAPS[i], "maps/old_wood.map") == 0 ? AMBIENT_FIREFLIES
+                                                                              : AMBIENT_DUST;
+        TEST_ASSERT_EQUAL_INT_MESSAGE(want, map.ambient, SHIPPED_MAPS[i]);
     }
 }
 
@@ -3270,6 +3323,404 @@ void test_UpdateEnemies_DefeatedSlimesDontBlock(void) {
     UpdateEnemies(NULL, 2, &player, &map, NULL, 0, 1.0f / 60.0f);  // must not crash
 }
 
+// ==================== NPCs ====================
+
+#define NPC_SIGN_SPRITE 1083        // tiny-town signpost
+#define NPC_PERSON_SPRITE 2100      // tiny-dungeon person
+
+static void AddNpc(TileMap *map, int tx, int ty, int sprite, const char *shop) {
+    Npc *npc = &map->npcs[map->npcCount++];
+    memset(npc, 0, sizeof(*npc));
+    npc->tileX = tx;
+    npc->tileY = ty;
+    npc->sprite = sprite;
+    snprintf(npc->dialogueFile, sizeof(npc->dialogueFile), "dialogue/test.txt");
+    snprintf(npc->shop, sizeof(npc->shop), "%s", shop);
+}
+
+static Rectangle NpcBox(const NpcActor *npc) {
+    return (Rectangle){ npc->actor.position.x, npc->actor.position.y,
+                        npc->actor.width, npc->actor.height };
+}
+
+static Rectangle TileBox(int tx, int ty) {
+    return (Rectangle){ (float)tx * TILE_SIZE, (float)ty * TILE_SIZE, TILE_SIZE, TILE_SIZE };
+}
+
+// A player far enough away (top-left of a big room) not to be noticed.
+static Actor FarPlayer(void) {
+    return ActorAtTile(0, 0, DIR_DOWN);
+}
+
+void test_SpawnNpcActors_SignsAndShopkeepersStayPeopleWander(void) {
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    AddNpc(&map, 2, 2, NPC_SIGN_SPRITE, "");
+    AddNpc(&map, 5, 2, 2111, "general");
+    AddNpc(&map, 8, 2, NPC_PERSON_SPRITE, "");
+    AddNpc(&map, 8, 6, 0, "");  // no sprite: the default wizard, a person
+    NpcActor npcs[TILEMAP_MAX_NPCS];
+    TEST_ASSERT_EQUAL_INT(4, SpawnNpcActors(&map, npcs, TILEMAP_MAX_NPCS, 1u));
+    TEST_ASSERT_FALSE(npcs[0].person);
+    TEST_ASSERT_FALSE(npcs[0].wanders);
+    TEST_ASSERT_TRUE(npcs[1].person);
+    TEST_ASSERT_FALSE(npcs[1].wanders);
+    TEST_ASSERT_TRUE(npcs[2].person);
+    TEST_ASSERT_TRUE(npcs[2].wanders);
+    TEST_ASSERT_TRUE(npcs[3].wanders);
+    for (int i = 0; i < 4; ++i) {
+        Vector2 at = TileSpawnPosition(map.npcs[i].tileX, map.npcs[i].tileY);
+        TEST_ASSERT_EQUAL_FLOAT(at.x, npcs[i].actor.position.x);
+        TEST_ASSERT_EQUAL_FLOAT(at.y, npcs[i].home.y);
+        TEST_ASSERT_NOT_EQUAL(0u, npcs[i].rng);
+    }
+    TEST_ASSERT_EQUAL_INT(2, SpawnNpcActors(&map, npcs, 2, 1u));  // capped at max
+    TEST_ASSERT_EQUAL_INT(0, SpawnNpcActors(NULL, npcs, 4, 1u));
+    TEST_ASSERT_EQUAL_INT(0, SpawnNpcActors(&map, NULL, 4, 1u));
+}
+
+void test_UpdateNpcActors_WanderersStrollButStayOnTheirLeash(void) {
+    for (unsigned int seed = 1u; seed <= 20u; ++seed) {
+        TileMap map;
+        MakeOpenMap(&map, 20, 20);
+        AddNpc(&map, 10, 10, NPC_PERSON_SPRITE, "");
+        NpcActor npc;
+        SpawnNpcActors(&map, &npc, 1, seed);
+        Actor player = FarPlayer();
+        int strolled = 0;
+        for (int frame = 0; frame < 60 * 60; ++frame) {  // a minute
+            UpdateNpcActors(&npc, 1, &player, &map, NULL, 0, 1.0f / 60.0f);
+            TEST_ASSERT_TRUE(fabsf(npc.actor.position.x - npc.home.x) <= NPC_LEASH + 0.001f);
+            TEST_ASSERT_TRUE(fabsf(npc.actor.position.y - npc.home.y) <= NPC_LEASH + 0.001f);
+            strolled |= npc.actor.position.x != npc.home.x || npc.actor.position.y != npc.home.y;
+        }
+        TEST_ASSERT_TRUE(strolled);
+    }
+}
+
+void test_UpdateNpcActors_SignsAndShopkeepersNeverMove(void) {
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    AddNpc(&map, 3, 3, NPC_SIGN_SPRITE, "");
+    AddNpc(&map, 7, 7, NPC_PERSON_SPRITE, "smithy");
+    NpcActor npcs[2];
+    SpawnNpcActors(&map, npcs, 2, 3u);
+    Actor player = FarPlayer();
+    for (int frame = 0; frame < 60 * 30; ++frame) {
+        UpdateNpcActors(npcs, 2, &player, &map, NULL, 0, 1.0f / 60.0f);
+    }
+    for (int i = 0; i < 2; ++i) {
+        TEST_ASSERT_EQUAL_FLOAT(npcs[i].home.x, npcs[i].actor.position.x);
+        TEST_ASSERT_EQUAL_FLOAT(npcs[i].home.y, npcs[i].actor.position.y);
+        TEST_ASSERT_EQUAL_INT(0, npcs[i].actor.animFrame);
+    }
+}
+
+void test_UpdateNpcActors_StopsAndLooksAtANearbyPlayer(void) {
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    AddNpc(&map, 6, 6, NPC_PERSON_SPRITE, "");
+    AddNpc(&map, 2, 9, NPC_SIGN_SPRITE, "");
+    NpcActor npcs[2];
+    SpawnNpcActors(&map, npcs, 2, 9u);
+    Actor player = ActorAtTile(5, 6, DIR_RIGHT);  // just to the person's left
+    for (int frame = 0; frame < 60 * 10; ++frame) {
+        UpdateNpcActors(npcs, 2, &player, &map, NULL, 0, 1.0f / 60.0f);
+        TEST_ASSERT_EQUAL_FLOAT(npcs[0].home.x, npcs[0].actor.position.x);
+        TEST_ASSERT_EQUAL_FLOAT(npcs[0].home.y, npcs[0].actor.position.y);
+        TEST_ASSERT_EQUAL_INT(DIR_LEFT, npcs[0].actor.facing);
+    }
+    player = ActorAtTile(7, 7, DIR_LEFT);  // now to the right (and below)
+    UpdateNpcActors(npcs, 2, &player, &map, NULL, 0, 1.0f / 60.0f);
+    TEST_ASSERT_EQUAL_INT(DIR_RIGHT, npcs[0].actor.facing);
+
+    // The signpost doesn't turn, however close the player comes.
+    player = ActorAtTile(1, 9, DIR_RIGHT);
+    UpdateNpcActors(npcs, 2, &player, &map, NULL, 0, 1.0f / 60.0f);
+    TEST_ASSERT_EQUAL_INT(DIR_DOWN, npcs[1].actor.facing);
+}
+
+void test_TurnNpcToward_OnlySidewaysAndOnlyPeople(void) {
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    AddNpc(&map, 5, 5, NPC_PERSON_SPRITE, "");
+    AddNpc(&map, 8, 8, NPC_SIGN_SPRITE, "");
+    NpcActor npcs[2];
+    SpawnNpcActors(&map, npcs, 2, 1u);
+    Actor left = ActorAtTile(4, 5, DIR_RIGHT);
+    Actor above = ActorAtTile(5, 4, DIR_DOWN);
+    TurnNpcToward(&npcs[0], &left);
+    TEST_ASSERT_EQUAL_INT(DIR_LEFT, npcs[0].actor.facing);
+    TurnNpcToward(&npcs[0], &above);  // straight above: keeps looking left
+    TEST_ASSERT_EQUAL_INT(DIR_LEFT, npcs[0].actor.facing);
+    Actor nearSign = ActorAtTile(9, 8, DIR_LEFT);
+    TurnNpcToward(&npcs[1], &nearSign);
+    TEST_ASSERT_EQUAL_INT(DIR_DOWN, npcs[1].actor.facing);
+    TurnNpcToward(NULL, &left);  // must not crash
+    TurnNpcToward(&npcs[0], NULL);
+}
+
+void test_UpdateNpcActors_NeverStepOntoDoorsOrItems(void) {
+    // Warps on every side and items on the diagonals: a stroller hemmed in
+    // by them never sets foot on one, so it can't block a door or a pickup.
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    AddNpc(&map, 5, 5, NPC_PERSON_SPRITE, "");
+    const int side[4][2] = { {5, 4}, {5, 6}, {4, 5}, {6, 5} };
+    for (int i = 0; i < 4; ++i) {
+        map.warps[map.warpCount++] = (Warp){ .triggerX = side[i][0], .triggerY = side[i][1],
+                                             .destMap = "maps/town.map" };
+    }
+    const int corner[4][2] = { {4, 4}, {6, 4}, {4, 6}, {6, 6} };
+    for (int i = 0; i < 4; ++i) {
+        map.items[map.itemCount++] = (Item){ .tileX = corner[i][0], .tileY = corner[i][1],
+                                             .itemId = i + 1, .name = "Thing" };
+    }
+    for (unsigned int seed = 1u; seed <= 10u; ++seed) {
+        NpcActor npc;
+        SpawnNpcActors(&map, &npc, 1, seed);
+        Actor player = FarPlayer();
+        for (int frame = 0; frame < 60 * 30; ++frame) {
+            UpdateNpcActors(&npc, 1, &player, &map, NULL, 0, 1.0f / 60.0f);
+            for (int i = 0; i < 4; ++i) {
+                TEST_ASSERT_FALSE(BoxesOverlap(NpcBox(&npc), TileBox(side[i][0], side[i][1])));
+                TEST_ASSERT_FALSE(BoxesOverlap(NpcBox(&npc), TileBox(corner[i][0], corner[i][1])));
+            }
+        }
+    }
+}
+
+void test_UpdateNpcActors_NoOneWalksThroughAnyoneElse(void) {
+    // Four strollers crowded together beside a wall and a fixed blocker
+    // (an enemy): none ever overlaps another, the blocker, or the wall.
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    for (int x = 0; x < 12; ++x) map.collision[3][x] = 1;
+    AddNpc(&map, 5, 4, NPC_PERSON_SPRITE, "");
+    AddNpc(&map, 6, 4, NPC_PERSON_SPRITE, "");
+    AddNpc(&map, 5, 5, NPC_PERSON_SPRITE, "");
+    AddNpc(&map, 6, 5, NPC_PERSON_SPRITE, "");
+    Rectangle enemy = { TileSpawnPosition(7, 5).x, TileSpawnPosition(7, 5).y, PLAYER_SIZE, PLAYER_SIZE };
+    for (unsigned int seed = 1u; seed <= 10u; ++seed) {
+        NpcActor npcs[4];
+        SpawnNpcActors(&map, npcs, 4, seed);
+        Actor player = ActorAtTile(11, 11, DIR_UP);
+        for (int frame = 0; frame < 60 * 30; ++frame) {
+            UpdateNpcActors(npcs, 4, &player, &map, &enemy, 1, 1.0f / 60.0f);
+            for (int i = 0; i < 4; ++i) {
+                TEST_ASSERT_FALSE(BoxCollidesTileMap(&map, NpcBox(&npcs[i]), TILE_SIZE));
+                TEST_ASSERT_FALSE(BoxesOverlap(NpcBox(&npcs[i]), enemy));
+                for (int j = i + 1; j < 4; ++j) {
+                    TEST_ASSERT_FALSE(BoxesOverlap(NpcBox(&npcs[i]), NpcBox(&npcs[j])));
+                }
+            }
+        }
+    }
+}
+
+void test_UpdateNpcActors_BadInputIsSafe(void) {
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    AddNpc(&map, 5, 5, NPC_PERSON_SPRITE, "");
+    NpcActor npc;
+    SpawnNpcActors(&map, &npc, 1, 1u);
+    Actor player = FarPlayer();
+    UpdateNpcActors(NULL, 1, &player, &map, NULL, 0, 0.016f);
+    UpdateNpcActors(&npc, 1, &player, NULL, NULL, 0, 0.016f);
+    UpdateNpcActors(&npc, 1, NULL, &map, NULL, 0, 0.016f);   // nobody to notice
+    UpdateNpcActors(&npc, 1, &player, &map, NULL, -5, 0.016f);
+    const float odd[] = { NAN, INFINITY, -1.0f, 1000.0f };
+    for (size_t i = 0; i < sizeof(odd) / sizeof(odd[0]); ++i) {
+        for (int frame = 0; frame < 200; ++frame) {
+            UpdateNpcActors(&npc, 1, &player, &map, NULL, 0, odd[i]);
+        }
+        TEST_ASSERT_TRUE(isfinite(npc.actor.position.x) && isfinite(npc.actor.position.y));
+        TEST_ASSERT_TRUE(fabsf(npc.actor.position.x - npc.home.x) <= NPC_LEASH + 0.001f);
+        TEST_ASSERT_TRUE(fabsf(npc.actor.position.y - npc.home.y) <= NPC_LEASH + 0.001f);
+    }
+}
+
+static int InFront(const NpcActor *npcs, int count, Actor player) {
+    return NpcInFront(npcs, count, &player);
+}
+
+void test_NpcInFront_FindsWhoThePlayerFaces(void) {
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    AddNpc(&map, 5, 5, NPC_PERSON_SPRITE, "");
+    AddNpc(&map, 5, 8, NPC_SIGN_SPRITE, "");
+    NpcActor npcs[2];
+    SpawnNpcActors(&map, npcs, 2, 1u);
+    // From the next tile on each side, facing the NPC.
+    TEST_ASSERT_EQUAL_INT(0, InFront(npcs, 2, ActorAtTile(4, 5, DIR_RIGHT)));
+    TEST_ASSERT_EQUAL_INT(0, InFront(npcs, 2, ActorAtTile(6, 5, DIR_LEFT)));
+    TEST_ASSERT_EQUAL_INT(0, InFront(npcs, 2, ActorAtTile(5, 4, DIR_DOWN)));
+    TEST_ASSERT_EQUAL_INT(0, InFront(npcs, 2, ActorAtTile(5, 6, DIR_UP)));
+    // Between the two, it's whichever way the player faces.
+    TEST_ASSERT_EQUAL_INT(1, InFront(npcs, 2, ActorAtTile(5, 7, DIR_DOWN)));
+    // Facing away, or two tiles off: nobody.
+    TEST_ASSERT_EQUAL_INT(-1, InFront(npcs, 2, ActorAtTile(4, 5, DIR_LEFT)));
+    TEST_ASSERT_EQUAL_INT(-1, InFront(npcs, 2, ActorAtTile(3, 5, DIR_RIGHT)));
+    // Anywhere in the next tile still reaches: pushed to its far edge.
+    Actor far = ActorAtTile(4, 5, DIR_RIGHT);
+    far.position.x = 4.0f * TILE_SIZE - far.width / 2.0f + 0.5f;  // centre just inside tile 4
+    TEST_ASSERT_EQUAL_INT(0, NpcInFront(npcs, 2, &far));
+    // A stroller found where it stands now, not on its map tile.
+    npcs[0].actor.position.x += 28.0f;
+    TEST_ASSERT_EQUAL_INT(-1, InFront(npcs, 2, ActorAtTile(5, 4, DIR_DOWN)));
+    TEST_ASSERT_EQUAL_INT(0, InFront(npcs, 2, ActorAtTile(7, 5, DIR_LEFT)));
+    TEST_ASSERT_EQUAL_INT(-1, NpcInFront(NULL, 2, &far));
+    TEST_ASSERT_EQUAL_INT(-1, NpcInFront(npcs, 2, NULL));
+}
+
+// ==================== Particles ====================
+
+static int CountKind(const ParticleSystem *ps, ParticleKind kind) {
+    int n = 0;
+    for (int i = 0; i < ps->count; ++i) n += ps->particles[i].kind == kind;
+    return n;
+}
+
+void test_EmitParticle_DropsWhenFullOrInvalid(void) {
+    static ParticleSystem ps;
+    InitParticles(&ps, 0u);
+    TEST_ASSERT_EQUAL_INT(0, ps.count);
+    TEST_ASSERT_NOT_EQUAL(0u, ps.rng);
+    Vector2 at = { 10.0f, 10.0f };
+    Vector2 still = { 0.0f, 0.0f };
+    TEST_ASSERT_FALSE(EmitParticle(&ps, PARTICLE_DUST, (Vector2){ NAN, 0.0f }, still, 1.0f));
+    TEST_ASSERT_FALSE(EmitParticle(&ps, PARTICLE_DUST, at, (Vector2){ 0.0f, INFINITY }, 1.0f));
+    TEST_ASSERT_FALSE(EmitParticle(&ps, PARTICLE_DUST, at, still, 0.0f));
+    TEST_ASSERT_FALSE(EmitParticle(&ps, PARTICLE_DUST, at, still, NAN));
+    TEST_ASSERT_FALSE(EmitParticle(NULL, PARTICLE_DUST, at, still, 1.0f));
+    for (int i = 0; i < MAX_PARTICLES; ++i) {
+        TEST_ASSERT_TRUE(EmitParticle(&ps, PARTICLE_DUST, at, still, 1.0f));
+    }
+    TEST_ASSERT_FALSE(EmitParticle(&ps, PARTICLE_DUST, at, still, 1.0f));
+    TEST_ASSERT_EQUAL_INT(MAX_PARTICLES, ps.count);
+    TEST_ASSERT_EQUAL_INT(0, EmitBurst(&ps, PARTICLE_SPLAT, at, 5, 50.0f, 1.0f));
+    ClearParticles(&ps);
+    TEST_ASSERT_EQUAL_INT(0, ps.count);
+}
+
+void test_EmitBurst_FliesOutThenSettlesAndExpires(void) {
+    static ParticleSystem ps;
+    InitParticles(&ps, 4u);
+    Vector2 centre = { 100.0f, 100.0f };
+    TEST_ASSERT_EQUAL_INT(12, EmitBurst(&ps, PARTICLE_SPLAT, centre, 12, 90.0f, 0.5f));
+    UpdateParticles(&ps, 0.1f);
+    int spread = 0;
+    for (int i = 0; i < ps.count; ++i) {
+        const Particle *p = &ps.particles[i];
+        float d = hypotf(p->position.x - centre.x, p->position.y - centre.y);
+        TEST_ASSERT_TRUE(d <= 90.0f * 0.1f + 0.01f);  // no faster than speed
+        spread += d > 1.0f;
+        TEST_ASSERT_TRUE(ParticleAlpha(p) > 0.0f && ParticleAlpha(p) <= 1.0f);
+    }
+    TEST_ASSERT_TRUE(spread > 6);
+    // Slowing down: the second tenth of a second covers less ground.
+    float speedBefore = hypotf(ps.particles[0].velocity.x, ps.particles[0].velocity.y);
+    UpdateParticles(&ps, 0.1f);
+    TEST_ASSERT_TRUE(hypotf(ps.particles[0].velocity.x, ps.particles[0].velocity.y) < speedBefore);
+    UpdateParticles(&ps, 0.5f);  // past every life (at most 0.5 s)
+    TEST_ASSERT_EQUAL_INT(0, ps.count);
+}
+
+void test_EmitFootDust_OnlyWhileMovingAtItsRhythm(void) {
+    static ParticleSystem ps;
+    InitParticles(&ps, 2u);
+    Actor walker = ActorAtTile(3, 3, DIR_RIGHT);
+    for (int frame = 0; frame < 60; ++frame) EmitFootDust(&ps, &walker, 0, 1.0f / 60.0f);
+    TEST_ASSERT_EQUAL_INT(0, ps.count);  // standing: no dust
+    EmitFootDust(&ps, &walker, 1, 1.0f / 60.0f);
+    TEST_ASSERT_EQUAL_INT(1, ps.count);  // the first step puffs at once
+    for (int frame = 1; frame < 60; ++frame) EmitFootDust(&ps, &walker, 1, 1.0f / 60.0f);
+    // A second of walking: one puff every FOOT_DUST_INTERVAL.
+    int expected = (int)(1.0f / FOOT_DUST_INTERVAL) + 1;
+    TEST_ASSERT_INT_WITHIN(1, expected, CountKind(&ps, PARTICLE_DUST));
+    // At the feet: the bottom of the box, near its middle.
+    const Particle *p = &ps.particles[0];
+    TEST_ASSERT_FLOAT_WITHIN(5.0f, walker.position.x + walker.width / 2.0f, p->position.x);
+    TEST_ASSERT_FLOAT_WITHIN(3.0f, walker.position.y + walker.height, p->position.y);
+    EmitFootDust(&ps, NULL, 1, 1.0f);  // must not crash
+    EmitFootDust(&ps, &walker, 1, NAN);
+}
+
+void test_UpdateAmbient_KeepsTheViewStocked(void) {
+    static ParticleSystem ps;
+    InitParticles(&ps, 8u);
+    Rectangle view = { 100.0f, 200.0f, 600.0f, 300.0f };
+    const AmbientKind kinds[] = { AMBIENT_BUTTERFLIES, AMBIENT_FIREFLIES, AMBIENT_DUST };
+    const ParticleKind particleOf[] = { PARTICLE_BUTTERFLY, PARTICLE_FIREFLY, PARTICLE_MOTE };
+    for (int k = 0; k < 3; ++k) {
+        ClearParticles(&ps);
+        TEST_ASSERT_TRUE(AmbientTarget(kinds[k]) > 0);
+        UpdateAmbient(&ps, kinds[k], view);
+        TEST_ASSERT_EQUAL_INT(AmbientTarget(kinds[k]), CountKind(&ps, particleOf[k]));
+        for (int i = 0; i < ps.count; ++i) {
+            Vector2 at = ps.particles[i].position;
+            TEST_ASSERT_TRUE(at.x >= view.x && at.x <= view.x + view.width);
+            TEST_ASSERT_TRUE(at.y >= view.y && at.y <= view.y + view.height);
+        }
+        // Topping up again adds nothing while they're all still in view.
+        UpdateAmbient(&ps, kinds[k], view);
+        TEST_ASSERT_EQUAL_INT(AmbientTarget(kinds[k]), ps.count);
+    }
+    // Walk far away: the old ones go, and the new view is stocked instead.
+    Rectangle away = { 5000.0f, 5000.0f, 600.0f, 300.0f };
+    UpdateAmbient(&ps, AMBIENT_DUST, away);
+    TEST_ASSERT_EQUAL_INT(AmbientTarget(AMBIENT_DUST), ps.count);
+    for (int i = 0; i < ps.count; ++i) TEST_ASSERT_TRUE(ps.particles[i].position.x >= 5000.0f);
+}
+
+void test_UpdateAmbient_NoneLeavesBurstsAlone(void) {
+    static ParticleSystem ps;
+    InitParticles(&ps, 8u);
+    Rectangle view = { 0.0f, 0.0f, 600.0f, 300.0f };
+    EmitBurst(&ps, PARTICLE_SPARKLE, (Vector2){ 9000.0f, 9000.0f }, 4, 10.0f, 1.0f);
+    UpdateAmbient(&ps, AMBIENT_NONE, view);
+    TEST_ASSERT_EQUAL_INT(0, AmbientTarget(AMBIENT_NONE));
+    // Bursts aren't ambient: kept even far outside the view.
+    TEST_ASSERT_EQUAL_INT(4, ps.count);
+    // A view that isn't a real rectangle is ignored.
+    UpdateAmbient(&ps, AMBIENT_DUST, (Rectangle){ 0.0f, 0.0f, 0.0f, 300.0f });
+    UpdateAmbient(&ps, AMBIENT_DUST, (Rectangle){ NAN, 0.0f, 600.0f, 300.0f });
+    TEST_ASSERT_EQUAL_INT(4, ps.count);
+    UpdateAmbient(NULL, AMBIENT_DUST, view);  // must not crash
+}
+
+void test_ParticleAlpha_AmbientFadesInAndOut(void) {
+    Particle mote = { .kind = PARTICLE_MOTE, .life = 8.0f };
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, ParticleAlpha(&mote));       // just born
+    mote.age = 4.0f;
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, ParticleAlpha(&mote));       // midlife
+    mote.age = 7.9f;
+    TEST_ASSERT_TRUE(ParticleAlpha(&mote) < 0.2f);             // nearly gone
+    Particle splat = { .kind = PARTICLE_SPLAT, .life = 0.4f };
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, ParticleAlpha(&splat));      // bursts start solid
+    splat.age = 0.3f;
+    TEST_ASSERT_FLOAT_WITHIN(0.01f, 0.25f, ParticleAlpha(&splat));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, ParticleAlpha(NULL));
+    Particle broken = { .kind = PARTICLE_MOTE, .life = 0.0f };
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, ParticleAlpha(&broken));
+}
+
+void test_UpdateParticles_BadDeltaIsSafe(void) {
+    static ParticleSystem ps;
+    InitParticles(&ps, 5u);
+    UpdateAmbient(&ps, AMBIENT_BUTTERFLIES, (Rectangle){ 0.0f, 0.0f, 600.0f, 300.0f });
+    int before = ps.count;
+    UpdateParticles(&ps, NAN);
+    UpdateParticles(&ps, -1.0f);
+    UpdateParticles(&ps, INFINITY);
+    TEST_ASSERT_EQUAL_INT(before, ps.count);  // none aged, none moved off
+    for (int i = 0; i < ps.count; ++i) {
+        TEST_ASSERT_TRUE(isfinite(ps.particles[i].position.x));
+        TEST_ASSERT_EQUAL_FLOAT(0.0f, ps.particles[i].age);
+    }
+    UpdateParticles(NULL, 0.1f);  // must not crash
+}
+
 void test_CommitAtomicWrite_SyncsAndReplaces(void) {
     char dir[64];
     snprintf(dir, sizeof(dir), "/tmp/purpletestXXXXXX");
@@ -4131,6 +4582,25 @@ int main(void) {
     RUN_TEST(test_UpdateEnemy_HugeFrameTimeCannotCrossAWall);
     RUN_TEST(test_UpdateEnemies_SlimesDontPileUp);
     RUN_TEST(test_UpdateEnemies_DefeatedSlimesDontBlock);
+    RUN_TEST(test_LoadTileMap_ParsesAmbientSection);
+    RUN_TEST(test_LoadTileMap_RejectsMalformedAmbient);
+    RUN_TEST(test_ShippedMaps_EachHasItsAmbience);
+    RUN_TEST(test_SpawnNpcActors_SignsAndShopkeepersStayPeopleWander);
+    RUN_TEST(test_UpdateNpcActors_WanderersStrollButStayOnTheirLeash);
+    RUN_TEST(test_UpdateNpcActors_SignsAndShopkeepersNeverMove);
+    RUN_TEST(test_UpdateNpcActors_StopsAndLooksAtANearbyPlayer);
+    RUN_TEST(test_TurnNpcToward_OnlySidewaysAndOnlyPeople);
+    RUN_TEST(test_UpdateNpcActors_NeverStepOntoDoorsOrItems);
+    RUN_TEST(test_UpdateNpcActors_NoOneWalksThroughAnyoneElse);
+    RUN_TEST(test_UpdateNpcActors_BadInputIsSafe);
+    RUN_TEST(test_NpcInFront_FindsWhoThePlayerFaces);
+    RUN_TEST(test_EmitParticle_DropsWhenFullOrInvalid);
+    RUN_TEST(test_EmitBurst_FliesOutThenSettlesAndExpires);
+    RUN_TEST(test_EmitFootDust_OnlyWhileMovingAtItsRhythm);
+    RUN_TEST(test_UpdateAmbient_KeepsTheViewStocked);
+    RUN_TEST(test_UpdateAmbient_NoneLeavesBurstsAlone);
+    RUN_TEST(test_ParticleAlpha_AmbientFadesInAndOut);
+    RUN_TEST(test_UpdateParticles_BadDeltaIsSafe);
     RUN_TEST(test_CommitAtomicWrite_SyncsAndReplaces);
     RUN_TEST(test_KenneySheets_LoadWithExpectedLayout);
     RUN_TEST(test_DecodeTileArt_MapsIdsToSheets);

@@ -38,3 +38,5 @@ NPCS
 5,3,dialogue/shopkeeper_general.txt,2111,general
 ITEMS
 0
+AMBIENT
+dust

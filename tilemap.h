@@ -55,6 +55,15 @@ typedef struct {
     EnemyType type;
 } EnemySpawn;
 
+// The drifting background life a map shows (see main.c's particles).
+// Spelled in map files by name, like enemy types.
+typedef enum {
+    AMBIENT_NONE,         // 0: maps without an AMBIENT section
+    AMBIENT_BUTTERFLIES,  // outdoors by day
+    AMBIENT_FIREFLIES,    // deep woods
+    AMBIENT_DUST          // motes in the air indoors
+} AmbientKind;
+
 typedef struct {
     int width;   // 0 when unloaded/invalid
     int height;  // 0 when unloaded/invalid
@@ -69,6 +78,7 @@ typedef struct {
     Item items[TILEMAP_MAX_ITEMS];
     int enemyCount;
     EnemySpawn enemies[TILEMAP_MAX_ENEMIES];
+    AmbientKind ambient;
 } TileMap;
 
 // Parse a map from a text file at path into *map. Returns 1 on success.
@@ -91,7 +101,9 @@ typedef struct {
 // checked against the shop list here (see FindShop in economy.h).
 // After ITEMS, an optional ENEMIES section ("ENEMIES", a count, then one
 // "tileX,tileY,type" line each, type currently only "slime") may follow;
-// maps that end after ITEMS have no enemies. Blank lines at the end are
+// maps that end after ITEMS have no enemies. Last, an optional AMBIENT
+// section ("AMBIENT", then one of "butterflies", "fireflies" or "dust")
+// names the map's ambience; without it ambient is AMBIENT_NONE. Blank lines at the end are
 // ignored, but any other trailing text (e.g. a misspelled marker) fails the
 // load rather than silently dropping a room's enemies.
 int LoadTileMap(TileMap *map, const char *path);

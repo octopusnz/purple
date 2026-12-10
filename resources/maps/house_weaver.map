@@ -35,3 +35,5 @@ NPCS
 3,3,dialogue/weaver.txt,2099
 ITEMS
 0
+AMBIENT
+dust

@@ -175,6 +175,16 @@ static int ReadLineSkippingBlank(FILE *fp, char *line, size_t size)
     return result;
 }
 
+// An AMBIENT section's kind, by name.
+static int ParseAmbient(const char *line, AmbientKind *out)
+{
+    if (strcmp(line, "butterflies") == 0) *out = AMBIENT_BUTTERFLIES;
+    else if (strcmp(line, "fireflies") == 0) *out = AMBIENT_FIREFLIES;
+    else if (strcmp(line, "dust") == 0) *out = AMBIENT_DUST;
+    else return 0;
+    return 1;
+}
+
 // Read a section's entry-count line as a whole int in [0, max].
 static int ReadCount(FILE *fp, char *line, size_t size, int max, int *out)
 {
@@ -348,9 +358,8 @@ int LoadTileMap(TileMap *map, const char *path)
     // end after ITEMS.
     int enemyCount = 0;
     int result = ReadLineSkippingBlank(fp, line, sizeof(line));
-    if (result == READLINE_OK) {
-        if (strcmp(line, "ENEMIES") != 0 ||
-            !ReadCount(fp, line, sizeof(line), TILEMAP_MAX_ENEMIES, &enemyCount)) {
+    if (result == READLINE_OK && strcmp(line, "ENEMIES") == 0) {
+        if (!ReadCount(fp, line, sizeof(line), TILEMAP_MAX_ENEMIES, &enemyCount)) {
             fclose(fp);
             ClearMap(map);
             return 0;
@@ -368,6 +377,16 @@ int LoadTileMap(TileMap *map, const char *path)
         }
         result = ReadLineSkippingBlank(fp, line, sizeof(line));
     }
+    // Optional AMBIENT section, after ENEMIES (if any).
+    AmbientKind ambient = AMBIENT_NONE;
+    if (result == READLINE_OK && strcmp(line, "AMBIENT") == 0) {
+        if (ReadLine(fp, line, sizeof(line)) != READLINE_OK || !ParseAmbient(line, &ambient)) {
+            fclose(fp);
+            ClearMap(map);
+            return 0;
+        }
+        result = ReadLineSkippingBlank(fp, line, sizeof(line));
+    }
     // Nothing but blank lines may follow the last section.
     if (result != READLINE_EOF) {
         fclose(fp);
@@ -382,6 +401,7 @@ int LoadTileMap(TileMap *map, const char *path)
     map->npcCount = npcCount;
     map->itemCount = itemCount;
     map->enemyCount = enemyCount;
+    map->ambient = ambient;
     return 1;
 }
 

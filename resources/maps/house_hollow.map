@@ -35,3 +35,5 @@ NPCS
 5,2,dialogue/scholar.txt,2084
 ITEMS
 0
+AMBIENT
+dust

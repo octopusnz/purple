@@ -38,3 +38,5 @@ NPCS
 6,4,dialogue/shopkeeper_apothecary.txt,2084,apothecary
 ITEMS
 0
+AMBIENT
+dust

@@ -164,6 +164,7 @@ class Builder:
         self.npcs = []
         self.items = []
         self.enemies = []
+        self.ambient = None  # an AMBIENT kind name, or None for none
 
     def set(self, x, y, ground=None, overlay=None, solid=None):
         if ground is not None:
@@ -189,6 +190,8 @@ class Builder:
         if self.enemies:
             parts += ["ENEMIES", str(len(self.enemies))]
             parts += [f"{x},{y},{kind}" for x, y, kind in self.enemies]
+        if self.ambient:
+            parts += ["AMBIENT", self.ambient]
         with open(path, "w", newline="\n") as f:
             f.write("\n".join(parts) + "\n")
 
@@ -300,6 +303,10 @@ def add_people(b, spec):
         if b.solid[y][x]:
             raise MapError(f"{kind} at ({x},{y}) spawns on a solid tile")
         b.enemies.append((x, y, kind))
+    ambient = spec.get("ambient", b.ambient)
+    if ambient not in (None, "butterflies", "fireflies", "dust"):
+        raise MapError(f"unknown ambience {ambient!r}")
+    b.ambient = ambient
 
 
 # ------------------------------------------------------------ interiors
@@ -307,6 +314,7 @@ def add_people(b, spec):
 def build_interior(spec):
     grid = Grid(spec["layout"])
     b = Builder(grid.w, grid.h)
+    b.ambient = "dust"  # unless the spec says otherwise
     floor = spec["floor"]
     for y in range(grid.h):
         for x in range(grid.w):

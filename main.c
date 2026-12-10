@@ -17,6 +17,8 @@
 #include "dialogue.h"
 #include "economy.h"
 #include "game.h"
+#include "npc.h"
+#include "particles.h"
 #include "savegame.h"
 #include "tilemap.h"
 #include "resource.h"
@@ -78,6 +80,12 @@
 #define SLIME_WOBBLE_SPEED_RESTING 4.0f
 // The sword sweeps through this many degrees, centred on the facing.
 #define SWORD_ARC_DEGREES 120.0f
+// Woods with fireflies lie in the canopy's shade: everything under it is
+// multiplied by this (darker and a little blue-green), and the fireflies
+// glow over it.
+#define CANOPY_SHADE ((Color){175, 195, 200, 255})
+// Standing people shift their weight: a one-pixel bob, this often.
+#define NPC_IDLE_PERIOD 1.6f
 
 typedef struct {
     Texture2D dungeon;  // id 0 if it failed to load: draw shapes instead
@@ -178,11 +186,11 @@ static void DrawItems(const TileMap *map, float tileSize, const SaveGame *save, 
 
 // Draws an actor as one sheet tile, centered on its (narrower) collision
 // box and bottom-aligned with it (feet on the ground), scaled by
-// scaleX/scaleY about its feet. The art has a single front-facing frame
+// scaleX/scaleY about its feet and raised lift pixels off them. The art has a single front-facing frame
 // per character, so walking is shown as a small bob on the first walk
 // frame and the sprite mirrors when facing left.
 static void DrawActorSpriteScaled(const Actor *actor, Texture2D sheet, int index, Color fallback,
-                                  float scaleX, float scaleY)
+                                  float scaleX, float scaleY, float lift)
 {
     if (sheet.id == 0) {
         Rectangle rec = { actor->position.x, actor->position.y, actor->width, actor->height };
@@ -194,7 +202,7 @@ static void DrawActorSpriteScaled(const Actor *actor, Texture2D sheet, int index
     float height = ACTOR_SPRITE_SIZE * scaleY;
     Rectangle dest = {
         actor->position.x + actor->width / 2.0f - width / 2.0f,
-        actor->position.y + actor->height - height + bob,
+        actor->position.y + actor->height - height + bob - lift,
         width,
         height
     };
@@ -203,7 +211,7 @@ static void DrawActorSpriteScaled(const Actor *actor, Texture2D sheet, int index
 
 static void DrawActorSprite(const Actor *actor, Texture2D sheet, int index, Color fallback)
 {
-    DrawActorSpriteScaled(actor, sheet, index, fallback, 1.0f, 1.0f);
+    DrawActorSpriteScaled(actor, sheet, index, fallback, 1.0f, 1.0f, 0.0f);
 }
 
 // A soft oval on the ground under an actor's feet, widthScale times its
@@ -246,20 +254,27 @@ static void DrawSword(const Actor *player, const Art *art, float progress)
 }
 
 // An NPC as its map-chosen sprite, or the default wizard when it has none
-// (or names art that isn't loaded).
-static void DrawNpc(const Actor *actor, const Npc *npc, const Art *art)
+// (or names art that isn't loaded). A person standing still bobs a pixel
+// now and then (each to their own rhythm); signposts don't.
+static void DrawNpc(const NpcActor *who, int index, const Npc *npc, const Art *art, double time)
 {
-    int index = ART_NPC;
+    const Actor *actor = &who->actor;
+    float lift = 0.0f;
+    if (who->person && actor->animFrame == 0) {
+        float cycle = fmodf((float)time / NPC_IDLE_PERIOD + (float)index * 0.37f, 1.0f);
+        lift = (cycle < 0.25f) ? 1.0f : 0.0f;
+    }
+    int sprite = ART_NPC;
     Texture2D sheet = art->dungeon;
     if (npc->sprite != 0) {
         int spriteIndex = 0;
         Texture2D chosen = SheetTexture(art, DecodeTileArt(npc->sprite, &spriteIndex));
         if (chosen.id != 0) {
             sheet = chosen;
-            index = spriteIndex;
+            sprite = spriteIndex;
         }
     }
-    DrawActorSprite(actor, sheet, index, (Color){255, 170, 80, 255});
+    DrawActorSpriteScaled(actor, sheet, sprite, (Color){255, 170, 80, 255}, 1.0f, 1.0f, lift);
 }
 
 // True during the "off" half of each FLASH_PERIOD while timer runs, so a
@@ -359,7 +374,7 @@ static void DrawEnemies(const Enemy *enemies, int count, const Art *art, const F
         int white = flash->ok && enemy->hurtTimer > ENEMY_HURT_TIME - HIT_FLASH_TIME;
         if (white) BeginShaderMode(flash->shader);
         DrawActorSpriteScaled(&enemy->actor, art->dungeon, ART_SLIME, (Color){90, 200, 110, 255},
-                              squash, 2.0f - squash);
+                              squash, 2.0f - squash, 0.0f);
         if (white) EndShaderMode();
     }
 }
@@ -390,6 +405,82 @@ static void DrawGoldDrops(const GoldDrop *drops, int count, const Art *art)
         } else {
             Vector2 center = { box.x + box.width / 2.0f, box.y + box.height / 2.0f };
             DrawCircleV(center, ITEM_MARKER_RADIUS, (Color){240, 200, 50, 255});
+        }
+    }
+}
+
+// A colour at a fraction (0..1) of its opacity.
+static Color Faded(Color color, float alpha)
+{
+    if (alpha < 0.0f) alpha = 0.0f;
+    if (alpha > 1.0f) alpha = 1.0f;
+    color.a = (unsigned char)((float)color.a * alpha);
+    return color;
+}
+
+// Particles in one of two layers: on the ground (footstep dust, under
+// everyone's feet) or in the air (everything else, over everyone).
+// Positions snap to whole world pixels so the specks stay crisp.
+static void DrawParticles(const ParticleSystem *ps, int ground)
+{
+    // Butterfly wings, by each one's phase: white, yellow, pink.
+    static const Color wings[3] = { {245, 245, 235, 255}, {250, 220, 90, 255}, {240, 150, 200, 255} };
+    for (int i = 0; i < ps->count; ++i) {
+        const Particle *p = &ps->particles[i];
+        if ((p->kind == PARTICLE_DUST) != (ground != 0)) continue;
+        float alpha = ParticleAlpha(p);
+        float x = floorf(p->position.x);
+        float y = floorf(p->position.y);
+        switch (p->kind) {
+            case PARTICLE_DUST: {
+                float grown = 1.5f + 2.5f * (p->age / p->life);
+                DrawCircleV((Vector2){ x, y }, grown, Faded((Color){215, 200, 170, 150}, alpha));
+                break;
+            }
+            case PARTICLE_SPLAT: {
+                // Big drops at first, shrinking as they fly.
+                float size = (p->age < p->life / 2.0f) ? 3.0f : 2.0f;
+                DrawRectangleV((Vector2){ x, y }, (Vector2){ size, size },
+                               Faded((Color){40, 120, 90, 255}, alpha));
+                DrawRectangleV((Vector2){ x, y }, (Vector2){ size - 1.0f, size - 1.0f },
+                               Faded((Color){150, 250, 210, 255}, alpha));
+                break;
+            }
+            case PARTICLE_SPARKLE: {
+                Color glint = Faded((Color){255, 230, 120, 255}, alpha);
+                DrawRectangleV((Vector2){ x - 1.0f, y }, (Vector2){ 3.0f, 1.0f }, glint);
+                DrawRectangleV((Vector2){ x, y - 1.0f }, (Vector2){ 1.0f, 3.0f }, glint);
+                break;
+            }
+            case PARTICLE_BUTTERFLY: {
+                // Wings open and shut; it bobs as it flies, over a
+                // small shadow on the ground.
+                float open = fabsf(sinf(p->age * 14.0f + p->phase));
+                float wing = roundf(1.0f + 2.0f * open);
+                float bob = roundf(2.0f * sinf(p->age * 5.0f + p->phase));
+                Color colour = Faded(wings[(int)(p->phase * 10.0f) % 3], alpha);
+                DrawRectangleV((Vector2){ x - 1.0f, y + 8.0f }, (Vector2){ 3.0f, 1.0f },
+                               Faded(SHADOW_COLOR, alpha));
+                DrawRectangleV((Vector2){ x - wing, y + bob - 1.0f }, (Vector2){ wing, 3.0f }, colour);
+                DrawRectangleV((Vector2){ x + 1.0f, y + bob - 1.0f }, (Vector2){ wing, 3.0f }, colour);
+                DrawRectangleV((Vector2){ x, y + bob - 1.0f }, (Vector2){ 1.0f, 3.0f },
+                               Faded((Color){60, 45, 40, 255}, alpha));
+                break;
+            }
+            case PARTICLE_FIREFLY: {
+                float pulse = 0.5f + 0.5f * sinf(p->age * 3.0f + p->phase);
+                BeginBlendMode(BLEND_ADDITIVE);
+                DrawCircleV((Vector2){ x + 1.0f, y + 1.0f }, 4.0f,
+                            Faded((Color){255, 210, 80, 70}, alpha * pulse));
+                EndBlendMode();
+                DrawRectangleV((Vector2){ x, y }, (Vector2){ 2.0f, 2.0f },
+                               Faded((Color){255, 250, 170, 255}, alpha * (0.5f + 0.5f * pulse)));
+                break;
+            }
+            case PARTICLE_MOTE:
+                DrawRectangleV((Vector2){ x, y }, (Vector2){ 1.0f, 1.0f },
+                               Faded((Color){255, 250, 235, 190}, alpha));
+                break;
         }
     }
 }
@@ -488,22 +579,6 @@ static void ResetPlayerCombat(PlayerCombat *pc, const SaveGame *save)
 {
     InitPlayerCombat(pc);
     pc->swordDamage = SwordDamageFor(save);
-}
-
-// Rebuild the stationary NPC actor list from a freshly loaded map's static
-// NPC data. NPCs don't move or animate this phase, so this only needs to
-// run once per map load (initial load and every completed transition).
-static int BuildNpcActors(const TileMap *map, Actor *npcActors)
-{
-    for (int i = 0; i < map->npcCount; ++i) {
-        npcActors[i] = (Actor){
-            .position = TileSpawnPosition(map->npcs[i].tileX, map->npcs[i].tileY),
-            .width = PLAYER_SIZE,
-            .height = PLAYER_SIZE,
-            .facing = DIR_DOWN
-        };
-    }
-    return map->npcCount;
 }
 
 // Semi-transparent text box across the bottom of the screen showing the
@@ -610,16 +685,19 @@ int main(void)
         .facing = DIR_DOWN
     };
 
-    Actor npcActors[TILEMAP_MAX_NPCS];
-    int npcActorCount = BuildNpcActors(&map, npcActors);
+    // Enemies and NPCs respawn whenever their room is (re)loaded; the seed
+    // only varies how they wander, so it's bumped per load for variety.
+    unsigned int roomSeed = (unsigned int)time(NULL);
+    NpcActor npcs[TILEMAP_MAX_NPCS];
+    int npcCount = SpawnNpcActors(&map, npcs, TILEMAP_MAX_NPCS, roomSeed++);
 
     PlayerCombat playerCombat;
     ResetPlayerCombat(&playerCombat, &save);
-    // Enemies respawn whenever their room is (re)loaded; the seed only
-    // varies how they wander, so it's bumped per load for variety.
-    unsigned int enemySeed = (unsigned int)time(NULL);
     Enemy enemies[TILEMAP_MAX_ENEMIES];
-    int enemyCount = SpawnEnemies(&map, enemies, TILEMAP_MAX_ENEMIES, enemySeed++);
+    int enemyCount = SpawnEnemies(&map, enemies, TILEMAP_MAX_ENEMIES, roomSeed++);
+    // Static: 256 particles are about 8 KB, kept off the stack.
+    static ParticleSystem particles;
+    InitParticles(&particles, roomSeed);
     // Set when the player is defeated: closing the defeat message then
     // respawns them at the room's entry point.
     int respawnPending = 0;
@@ -701,20 +779,53 @@ int main(void)
 
             // NPCs are solid: the player walks around them, not through.
             Rectangle npcBoxes[TILEMAP_MAX_NPCS];
-            for (int i = 0; i < npcActorCount; ++i) {
-                npcBoxes[i] = (Rectangle){ npcActors[i].position.x, npcActors[i].position.y,
-                                           npcActors[i].width, npcActors[i].height };
+            for (int i = 0; i < npcCount; ++i) {
+                npcBoxes[i] = (Rectangle){ npcs[i].actor.position.x, npcs[i].actor.position.y,
+                                           npcs[i].actor.width, npcs[i].actor.height };
             }
-            MoveActorWithCornerAssist(&player, dx, dy, &map, TILE_SIZE, npcBoxes, npcActorCount);
+            Vector2 playerBefore = player.position;
+            MoveActorWithCornerAssist(&player, dx, dy, &map, TILE_SIZE, npcBoxes, npcCount);
             UpdateActorAnimation(&player, dx != 0.0f || dy != 0.0f, frameTime);
+            // Dust only when actually getting somewhere, not pushing a wall.
+            EmitFootDust(&particles, &player,
+                         player.position.x != playerBefore.x || player.position.y != playerBefore.y,
+                         frameTime);
+
+            // NPCs stroll (the player, enemies and each other block them).
+            Rectangle npcBlockers[TILEMAP_MAX_ENEMIES + 1];
+            int npcBlockerCount = 0;
+            npcBlockers[npcBlockerCount++] = (Rectangle){ player.position.x, player.position.y,
+                                                          player.width, player.height };
+            for (int i = 0; i < enemyCount; ++i) {
+                if (!IsEnemyAlive(&enemies[i])) continue;
+                npcBlockers[npcBlockerCount++] = (Rectangle){
+                    enemies[i].actor.position.x, enemies[i].actor.position.y,
+                    enemies[i].actor.width, enemies[i].actor.height };
+            }
+            UpdateNpcActors(npcs, npcCount, &player, &map, npcBlockers, npcBlockerCount, frameTime);
+            for (int i = 0; i < npcCount; ++i) {
+                npcBoxes[i] = (Rectangle){ npcs[i].actor.position.x, npcs[i].actor.position.y,
+                                           npcs[i].actor.width, npcs[i].actor.height };
+            }
 
             // Enemies move (NPCs and each other block them), then the sword
             // and contact damage resolve against their new positions.
-            UpdateEnemies(enemies, enemyCount, &player, &map, npcBoxes, npcActorCount, frameTime);
+            UpdateEnemies(enemies, enemyCount, &player, &map, npcBoxes, npcCount, frameTime);
+            int wasAlive[TILEMAP_MAX_ENEMIES];
+            for (int i = 0; i < enemyCount; ++i) wasAlive[i] = IsEnemyAlive(&enemies[i]);
             ResolveSwordHits(&playerCombat, &player, enemies, enemyCount);
+            // A slime the sword just finished off bursts into droplets.
+            for (int i = 0; i < enemyCount; ++i) {
+                if (!wasAlive[i] || IsEnemyAlive(&enemies[i])) continue;
+                Vector2 centre = { enemies[i].actor.position.x + enemies[i].actor.width / 2.0f,
+                                   enemies[i].actor.position.y + enemies[i].actor.height / 2.0f };
+                EmitBurst(&particles, PARTICLE_SPLAT, centre, 14, 90.0f, 0.45f);
+            }
             DropGoldFromDefeated(enemies, enemyCount, goldDrops, &goldDropCount, MAX_GOLD_DROPS);
             Rectangle playerBox = { player.position.x, player.position.y, player.width, player.height };
             if (CollectGoldDrops(goldDrops, &goldDropCount, playerBox, &save) > 0) {
+                Vector2 centre = { playerBox.x + playerBox.width / 2.0f, playerBox.y + playerBox.height / 2.0f };
+                EmitBurst(&particles, PARTICLE_SPARKLE, centre, 8, 40.0f, 0.5f);
                 SaveSaveGame(&save);
             }
             if (IsKeyPressed(KEY_POTION) && DrinkPotion(&save, &playerCombat)) {
@@ -739,18 +850,12 @@ int main(void)
             // Guarded by gameState: a defeat just above has already opened
             // its message, which an NPC conversation must not replace.
             if (gameState == STATE_EXPLORING && IsKeyPressed(KEY_INTERACT)) {
-                int fdx, fdy;
-                FacingTileOffset(player.facing, &fdx, &fdy);
-                const Npc *npc = FindNpcAt(&map, playerTileX + fdx, playerTileY + fdy);
-                if (npc) {
-                    // People turn to face a player talking from the side
-                    // (one frame of art, so only left/right shows); town
-                    // props such as signposts stay put.
-                    Actor *npcActor = &npcActors[npc - map.npcs];
-                    if (DecodeTileArt(npc->sprite, NULL) != ART_SHEET_TOWN) {
-                        if (player.facing == DIR_LEFT) npcActor->facing = DIR_RIGHT;
-                        if (player.facing == DIR_RIGHT) npcActor->facing = DIR_LEFT;
-                    }
+                int who = NpcInFront(npcs, npcCount, &player);
+                if (who >= 0) {
+                    const Npc *npc = &map.npcs[who];
+                    // People turn to look at whoever talks to them;
+                    // signposts stay put.
+                    TurnNpcToward(&npcs[who], &player);
                     pendingShop = FindShop(npc->shop);
                     const char *dialoguePath = FindResourceFile(npc->dialogueFile);
                     // Their first conversation this session, then a
@@ -849,8 +954,9 @@ int main(void)
                     player.position = TileSpawnPosition(pendingSpawnTileX, pendingSpawnTileY);
                     lastTileX = pendingSpawnTileX;
                     lastTileY = pendingSpawnTileY;
-                    npcActorCount = BuildNpcActors(&map, npcActors);
-                    enemyCount = SpawnEnemies(&map, enemies, TILEMAP_MAX_ENEMIES, enemySeed++);
+                    npcCount = SpawnNpcActors(&map, npcs, TILEMAP_MAX_NPCS, roomSeed++);
+                    enemyCount = SpawnEnemies(&map, enemies, TILEMAP_MAX_ENEMIES, roomSeed++);
+                    ClearParticles(&particles);
                     goldDropCount = 0;
                     // Don't carry a swing or knockback into the new room.
                     playerCombat.attackTimer = 0.0f;
@@ -950,6 +1056,17 @@ int main(void)
             shakeTimer -= GetFrameTime();
         }
 
+        // Particles drift on in every state (butterflies don't freeze while
+        // someone talks), topped up around the part of the map in view.
+        UpdateParticles(&particles, ClampFrameTime(GetFrameTime()));
+        // Only over the map: a small room doesn't fill the screen.
+        Rectangle view = GetCollisionRec(
+            (Rectangle){ camera.target.x - (float)VIEW_WIDTH / 2.0f,
+                         camera.target.y - (float)VIEW_HEIGHT / 2.0f,
+                         (float)VIEW_WIDTH, (float)VIEW_HEIGHT },
+            (Rectangle){ 0.0f, 0.0f, mapWidthPx, mapHeightPx });
+        UpdateAmbient(&particles, map.ambient, view);
+
         // Draw
         BeginDrawing();
         ClearBackground((Color){10, 10, 25, 255});
@@ -961,12 +1078,13 @@ int main(void)
 
         // Shadows first, so none lands on top of another character.
         double now = GetTime();
-        for (int i = 0; i < npcActorCount; ++i) DrawActorShadow(&npcActors[i], 1.0f);
+        for (int i = 0; i < npcCount; ++i) DrawActorShadow(&npcs[i].actor, 1.0f);
         DrawEnemyShadows(enemies, enemyCount, now);
         DrawActorShadow(&player, 1.0f);
 
-        for (int i = 0; i < npcActorCount; ++i) {
-            DrawNpc(&npcActors[i], &map.npcs[i], &art);
+        DrawParticles(&particles, 1);
+        for (int i = 0; i < npcCount; ++i) {
+            DrawNpc(&npcs[i], i, &map.npcs[i], &art, now);
         }
         DrawEnemies(enemies, enemyCount, &art, &flash, now);
 
@@ -984,6 +1102,12 @@ int main(void)
             if (playerWhite) EndShaderMode();
         }
         if (swinging && player.facing != DIR_UP) DrawSword(&player, &art, swingProgress);
+        if (map.ambient == AMBIENT_FIREFLIES) {
+            BeginBlendMode(BLEND_MULTIPLIED);
+            DrawRectangleRec(view, CANOPY_SHADE);
+            EndBlendMode();
+        }
+        DrawParticles(&particles, 0);
         EndMode2D();
 
 #ifndef NDEBUG

@@ -38,3 +38,5 @@ NPCS
 5,4,dialogue/shopkeeper_smithy.txt,2087,smithy
 ITEMS
 0
+AMBIENT
+dust

@@ -302,11 +302,16 @@ HOUSE_HOLLOW = [
     "#####@#####",
 ]
 
+# Every map names its ambience (see AmbientKind in tilemap.h): butterflies
+# outdoors, fireflies in the woods, dust motes indoors. Interiors default
+# to "dust" (see build_interior).
 MAPS = {
     "town.map": dict(terrain=TOWN_TERRAIN, buildings=TOWN_BUILDINGS,
-                     npcs=TOWN_NPCS, items=TOWN_ITEMS, warps=TOWN_WARPS),
+                     npcs=TOWN_NPCS, items=TOWN_ITEMS, warps=TOWN_WARPS,
+                     ambient="butterflies"),
     "old_wood.map": dict(terrain=OLD_WOOD_TERRAIN, buildings=[], npcs=OLD_WOOD_NPCS,
-                         warps=OLD_WOOD_WARPS, enemies=OLD_WOOD_ENEMIES),
+                         warps=OLD_WOOD_WARPS, enemies=OLD_WOOD_ENEMIES,
+                         ambient="fireflies"),
     "shop_general.map": dict(layout=SHOP_GENERAL, floor=2000,
                              exit=("maps/town.map", 17, 18),
                              npcs=[(5, 3, "dialogue/shopkeeper_general.txt", MERCHANT, "general")]),
