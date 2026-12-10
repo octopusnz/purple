@@ -41,6 +41,21 @@
 #include <unistd.h>
 #endif
 
+/* MemorySanitizer (tools/msan.sh) can't see writes made by code it didn't
+ * instrument, such as raylib, so it would report reading their results as
+ * uninitialised. TEST_MSAN_UNPOISON marks such a result initialised; it
+ * does nothing in every other build.
+ */
+#if defined(__has_feature)
+#if __has_feature(memory_sanitizer)
+#include <sanitizer/msan_interface.h>
+#define TEST_MSAN_UNPOISON(p, n) __msan_unpoison((p), (n))
+#endif
+#endif
+#ifndef TEST_MSAN_UNPOISON
+#define TEST_MSAN_UNPOISON(p, n) ((void)(p), (void)(n))
+#endif
+
 /* Fail the build immediately if the raylib header version is below 6.
  * This catches a header/library mismatch (e.g. old libraylib.a installed)
  * at compile time rather than producing mysterious runtime behaviour.
@@ -4548,6 +4563,7 @@ void test_KenneySheets_LoadWithExpectedLayout(void) {
         char path[512];
         snprintf(path, sizeof(path), "%s/%s", find_resource_directory(), sheets[i]);
         Image img = LoadImage(path);  // CPU-side only: no window/GPU needed
+        TEST_MSAN_UNPOISON(&img, sizeof(img));  // filled in by raylib
         TEST_ASSERT_NOT_NULL_MESSAGE(img.data, sheets[i]);
         TEST_ASSERT_EQUAL_INT_MESSAGE(12 * 16, img.width, sheets[i]);
         TEST_ASSERT_EQUAL_INT_MESSAGE(11 * 16, img.height, sheets[i]);

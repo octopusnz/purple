@@ -24,6 +24,14 @@ find_tool() {
         command -v "$1" 2>/dev/null || echo "$1"
     fi
 }
+# The compiler for the production and test builds: gcc unless CC names
+# another (CI builds with CC=clang too, since each compiler warns about
+# different things). EXTRA_CFLAGS adds flags to those builds, e.g. -Werror.
+# Set before the aliases below, which would make command -v print alias
+# text instead of a path.
+BUILD_CC="${CC:-$(find_tool gcc)}"
+read -r -a EXTRA_FLAGS <<< "${EXTRA_CFLAGS:-}"
+
 # Expanded once, here, on purpose: each tool's path is looked up at startup.
 # shellcheck disable=SC2139
 alias gcc="$(find_tool gcc)"
@@ -74,6 +82,9 @@ if [ $# -gt 0 ]; then
         FUZZ_MODE=true
         FUZZ_LONG_MODE=true
         echo "Building coverage-guided FUZZ TESTING binaries (extended 84-minute run)..."
+    elif [ "$1" = "--msan" ] || [ "$1" = "msan" ]; then
+        # MemorySanitizer has its own script (Linux and clang only).
+        exec tools/msan.sh
     elif [ "$1" = "--clean" ] || [ "$1" = "clean" ]; then
         echo "Cleaning binaries and object files..."
         if [ -d build ]; then
@@ -84,7 +95,7 @@ if [ $# -gt 0 ]; then
         exit 0
     else
         echo "Error: Invalid argument '$1'"
-        echo "Usage: $0 [--debug|debug|--test|test|--leaks|leaks|--fuzz|fuzz|--fuzz-long|fuzz-long|--clean|clean]"
+        echo "Usage: $0 [--debug|debug|--test|test|--leaks|leaks|--fuzz|fuzz|--fuzz-long|fuzz-long|--msan|msan|--clean|clean]"
         echo "  No arguments: Production build with optimizations"
         echo "  --debug or debug: Debug build with ASAN, UBSan, and Valgrind checks"
         echo "  --test or test: Build and run unit tests"
@@ -93,7 +104,10 @@ if [ $# -gt 0 ]; then
         echo "  --fuzz or fuzz: Build and run coverage-guided fuzz testing (60s per target, 7 min total)"
         echo "                  (FUZZ_SECONDS=<n> sets the time per target)"
         echo "  --fuzz-long or fuzz-long: Extended fuzz testing (12 min per target, 84 min total)"
+        echo "  --msan or msan: Unit tests and a short pass of every fuzzer under MemorySanitizer"
+        echo "                  (uninitialised reads; MSAN_FUZZ_SECONDS=<n> sets the time per target)"
         echo "  --clean or clean: Remove all binaries and object files"
+        echo "Production and test builds use \$CC (default gcc) and add \$EXTRA_CFLAGS."
         exit 1
     fi
 else
@@ -327,9 +341,10 @@ if [ "$DEBUG_MODE" = true ]; then
 elif [ "$TEST_MODE" = true ]; then
     # Test build
     echo "Compiling tests..."
-    gcc resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c economy.c npc.c particles.c weather.c daynight.c fileio.c \
+    "$BUILD_CC" resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c economy.c npc.c particles.c weather.c daynight.c fileio.c \
         /usr/local/include/unity/unity.c test/test.c \
         -o build/test_runner -Wall -Wextra -Wpedantic -std=c99 -pipe -I. \
+        ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"} \
         -lraylib -lm -lpthread -ldl -lrt -lX11
 elif [ "$LEAKS_MODE" = true ]; then
     # Leak-check build: tools/leakcheck.sh picks the checker for this
@@ -345,8 +360,9 @@ elif [ "$LEAKS_MODE" = true ]; then
         -lraylib -lm -lpthread -ldl -lrt -lX11
 elif [ "$FUZZ_MODE" = false ] && [ "$DEBUG_MODE" = false ] && [ "$TEST_MODE" = false ] && [ "$LEAKS_MODE" = false ]; then
     # Production build with size optimizations
-    gcc main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c economy.c npc.c particles.c weather.c daynight.c fileio.c -o build/main \
+    "$BUILD_CC" main.c resource.c tilemap.c actor.c dialogue.c savegame.c game.c combat.c economy.c npc.c particles.c weather.c daynight.c fileio.c -o build/main \
         -Wall -Wextra -Wpedantic -std=c99 -Os -s -flto=auto -pipe -DNDEBUG \
+        ${EXTRA_FLAGS[@]+"${EXTRA_FLAGS[@]}"} \
         -ffunction-sections -fdata-sections -fomit-frame-pointer \
         -fno-asynchronous-unwind-tables -fno-unwind-tables \
         -Wl,--gc-sections -Wl,--as-needed -Wl,-O1 \

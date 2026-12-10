@@ -45,6 +45,10 @@ options instead.
 
 Produces an optimized binary at `build/main` with size optimizations and stripped symbols.
 
+The production and test builds use `gcc` unless `CC` names another compiler, and add
+any flags in `EXTRA_CFLAGS` (Linux `compile.sh` only), e.g.
+`CC=clang EXTRA_CFLAGS=-Werror ./compile.sh --test`, as CI does.
+
 ### Debug Build
 
 ```bash
@@ -72,13 +76,31 @@ by `tools/leakcheck.sh`: `leaks` on macOS (built in), Valgrind on Linux, or
 LeakSanitizer when Valgrind isn't installed. Set `LEAKCHECK_TOOL=leaks|valgrind|lsan`
 to pick one yourself. The report is saved under `logs/leaks_*.log`.
 
+### MemorySanitizer (Linux)
+
+```bash
+./compile.sh --msan
+MSAN_FUZZ_SECONDS=30 ./compile.sh --msan  # longer pass per fuzz target (default 10s)
+```
+
+Runs the unit tests, then a short pass of every fuzz target over its corpus, under
+clang's MemorySanitizer, which reports reads of uninitialised memory (ASan and UBSan
+don't). It's run by `tools/msan.sh`, needs clang, and exists only on Linux. The
+report is saved under `logs/msan_*.log`.
+
 ### Continuous Integration
 
 Every push to `main` and every pull request runs [.github/workflows/ci.yml](.github/workflows/ci.yml):
 a lint job (shellcheck, actionlint, the Python map generator), then the production
 build, unit tests and leak checks on Linux (Valgrind and LeakSanitizer) and macOS
-(`leaks`), and the production build, unit tests and debug (analysis) build on Windows. `tools/ci/install-deps.sh` installs the pinned raylib and Unity versions
-on a fresh machine.
+(`leaks`), and the production build, unit tests and debug (analysis) build on Windows.
+Linux also builds and tests with clang (warnings are errors), runs a short fuzz pass,
+and runs MemorySanitizer. The fuzz corpus is cached between runs, so each pass picks
+up where the last one stopped. `tools/ci/install-deps.sh` installs the pinned raylib
+and Unity versions on a fresh machine.
+
+[Dependabot](.github/dependabot.yml) opens one pull request a week when any of the
+actions the workflow uses has a new release.
 
 To check workflow changes before pushing them (`brew install actionlint act`, with
 Docker running):
@@ -287,13 +309,15 @@ purple/
 ├── dialogue.c/h             # Dialogue script parsing (conversations and chatter)
 ├── savegame.c/h             # Save-game persistence (room, spawn tile, collected items)
 ├── resource.c/h             # Resource file discovery with fallback paths
-├── compile.sh               # Linux build script (production/debug/test/leaks/fuzz modes)
+├── compile.sh               # Linux build script (production/debug/test/leaks/fuzz/msan modes)
 ├── compile-mac.sh           # macOS (Homebrew) build script, same modes
 ├── compile-windows.sh       # Windows (MSYS2 UCRT64) build script: production, test, debug
 ├── .clang-tidy              # clang-tidy checks and the project headers it lints
-├── .github/workflows/ci.yml  # CI: lint, then build/test/leak-check on Linux and macOS
+├── .github/workflows/ci.yml  # CI: lint, then build/test/leak-check on Linux, macOS and Windows
+├── .github/dependabot.yml   # Weekly pull requests for new versions of the CI actions
 ├── tools/ci/install-deps.sh # Installs the toolchain, raylib and Unity on a fresh machine (CI)
 ├── tools/leakcheck.sh       # Picks and runs the platform's leak checker (for --leaks)
+├── tools/msan.sh            # MemorySanitizer run of the tests and fuzzers (for --msan)
 ├── tools/mapgen/            # Map generator (mapgen.py) and the town's layouts (layouts.py)
 ├── fuzz/
 │   ├── corpus/              # Fuzzing corpus, kept between runs (local only, git-ignored)

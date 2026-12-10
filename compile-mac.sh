@@ -130,6 +130,9 @@ if [ $# -gt 0 ]; then
         FUZZ_MODE=true
         FUZZ_LONG_MODE=true
         echo "Building coverage-guided FUZZ TESTING binaries (extended 120-minute run)..."
+    elif [ "$1" = "--msan" ] || [ "$1" = "msan" ]; then
+        # MemorySanitizer is Linux-only; the script says so and exits 2.
+        exec tools/msan.sh
     elif [ "$1" = "--clean" ] || [ "$1" = "clean" ]; then
         echo "Cleaning binaries and object files..."
         if [ -d build ]; then

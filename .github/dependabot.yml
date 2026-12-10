@@ -1,0 +1,15 @@
+# Opens a pull request when an action the workflows use (actions/checkout,
+# msys2/setup-msys2 and the rest) has a new release, so CI doesn't fall
+# behind. All the updates in a week come as one pull request.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - "*"
+    commit-message:
+      prefix: CI

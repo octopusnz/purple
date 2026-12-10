@@ -1,7 +1,8 @@
 # Builds, tests and leak-checks the game on Linux and macOS, builds, tests
-# and analyses it on Windows, and lints the scripts and this workflow. The
-# steps call the same build scripts used locally, so a failure here can be
-# reproduced with the same command.
+# and analyses it on Windows, and lints the scripts and this workflow. Linux
+# also builds with clang, fuzzes, and runs MemorySanitizer. The steps call
+# the same build scripts used locally, so a failure here can be reproduced
+# with the same command.
 name: CI
 
 on:
@@ -43,7 +44,7 @@ jobs:
         run: python3 -m py_compile tools/mapgen/*.py
 
   linux:
-    name: Linux (build, tests, leaks, fuzz)
+    name: Linux (build, tests, leaks, fuzz, MSan)
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -58,6 +59,16 @@ jobs:
       - name: Unit tests
         run: ./compile.sh --test
 
+      # Each compiler warns about different things, so build and test with
+      # clang too, failing on any warning.
+      - name: Clang build and unit tests (warnings are errors)
+        run: |
+          ./compile.sh
+          ./compile.sh --test
+        env:
+          CC: clang
+          EXTRA_CFLAGS: -Werror
+
       - name: Leak check (Valgrind)
         run: ./compile.sh --leaks
 
@@ -66,12 +77,38 @@ jobs:
         env:
           LEAKCHECK_TOOL: lsan
 
+      # The fuzz corpus carries over from run to run, so each short pass
+      # starts where the last one finished instead of from nothing. Every
+      # run saves under a new key; restoring picks the newest.
+      - name: Restore fuzz corpus
+        uses: actions/cache/restore@v6
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: fuzz-corpus-
+
       # A short pass over every fuzz target: enough to catch a regression
       # that crashes, leaks or hits undefined behaviour on known inputs.
       - name: Fuzz (20s per target)
         run: ./compile.sh --fuzz
         env:
           FUZZ_SECONDS: "20"
+
+      # Uninitialised reads, which ASan and UBSan don't see: the unit tests
+      # and a short pass of every fuzz target over the corpus.
+      - name: MemorySanitizer
+        run: ./compile.sh --msan
+        env:
+          MSAN_FUZZ_SECONDS: "10"
+
+      # Saved even when a check above failed, so the corpus keeps growing;
+      # a crash input lives in build/fuzz_artifacts, not the corpus.
+      - name: Save fuzz corpus
+        if: ${{ !cancelled() }}
+        uses: actions/cache/save@v6
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Upload logs
         if: failure()
