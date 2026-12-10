@@ -54,6 +54,10 @@
      13. The weather stays a known kind with its strength, rain, fog,
          gloom and lightning flash in [0, 1], its timers finite, and its
          RNG nonzero; rain never jumps by more than one frame's fade
+     14. The day clock stays in [0, 24) with NightAmount in [0, 1] and a
+         daylight tint fully opaque; at most CHATTER_MAX_BUBBLES NPCs talk
+         at once, each remark naming a line that exists, and its timers
+         stay within their lengths
 ========================================================================= */
 
 #include <stdint.h>
@@ -65,6 +69,7 @@
 #include "../npc.h"
 #include "../particles.h"
 #include "../weather.h"
+#include "../daynight.h"
 
 #define MAP_W 10
 #define MAP_H 10
@@ -161,6 +166,17 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     AmbientKind ambient = (AmbientKind)(seed % 4u);
     Weather weather;
     InitWeather(&weather, seed);
+    DayClock clock;
+    InitDayClock(&clock, (float)(seed % 24u));
+    // Every NPC has a little to say in each mood.
+    static Chatter chatter[TILEMAP_MAX_NPCS];
+    for (int i = 0; i < npcCount; ++i) {
+        memset(&chatter[i], 0, sizeof(chatter[i]));
+        for (int mood = 0; mood < CHATTER_MOOD_COUNT; ++mood) {
+            chatter[i].lineCount[mood] = 1 + (int)((seed >> (mood * 2)) % CHATTER_MAX_LINES);
+            for (int l = 0; l < chatter[i].lineCount[mood]; ++l) strcpy(chatter[i].lines[mood][l], "Hm.");
+        }
+    }
     if (enemyCount < 0 || enemyCount > map.enemyCount) __builtin_trap();
 
     Actor player = {
@@ -265,6 +281,32 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             }
         }
         for (int i = 0; i < npcCount; ++i) solids[1 + i] = Box(&npcs[i].actor);
+
+        AdvanceDayClock(&clock, dt);
+        float night = NightAmount(clock.hour);
+        UpdateChatter(npcs, chatter, npcCount, &player, night > 0.5f, WeatherRain(&weather) > 0.15f, dt);
+        /* ----- Invariant 14 ----- */
+        if (!(clock.hour >= 0.0f && clock.hour < 24.0f) || !(night >= 0.0f && night <= 1.0f)) {
+            __builtin_trap();
+        }
+        if (DaylightTint(clock.hour).a != 255) __builtin_trap();
+        int talking = 0;
+        for (int i = 0; i < npcCount; ++i) {
+            const NpcActor *n = &npcs[i];
+            if (!(n->bubbleTimer >= 0.0f && n->bubbleTimer <= CHATTER_BUBBLE_TIME)) __builtin_trap();
+            if (!(n->chatterGap >= 0.0f &&
+                  n->chatterGap <= CHATTER_BUBBLE_TIME + CHATTER_GAP_MAX + CHATTER_FIRST_MAX)) {
+                __builtin_trap();
+            }
+            if (n->bubbleTimer > 0.0f) {
+                talking++;
+                if (n->bubbleMood < 0 || n->bubbleMood >= CHATTER_MOOD_COUNT ||
+                    n->bubbleLine < 0 || n->bubbleLine >= chatter[i].lineCount[n->bubbleMood]) {
+                    __builtin_trap();
+                }
+            }
+        }
+        if (talking > CHATTER_MAX_BUBBLES) __builtin_trap();
 
         UpdateEnemies(enemies, enemyCount, &player, &map, solids, 1 + npcCount, dt);
         int wasAlive[TILEMAP_MAX_ENEMIES];

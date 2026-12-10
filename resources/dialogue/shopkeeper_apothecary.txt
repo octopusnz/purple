@@ -13,3 +13,19 @@ LINES
 2
 Ignore the smoke. It's meant to be that colour. Mostly.
 A swig mends three good knocks. Worth every coin.
+
+CHATTER
+3
+Mind the bubbling one!
+Potions, fresh and red!
+A swig mends most wounds.
+
+CHATTER NIGHT
+2
+Potions brew best at midnight.
+Hmm, which jar was the toad?
+
+CHATTER RAIN
+2
+Rainwater makes a fine tonic.
+Damp weather sells potions.

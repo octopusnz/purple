@@ -67,36 +67,105 @@ int LoadDialogue(Dialogue *dialogue, const char *path)
     return ok;
 }
 
-int LoadDialogueSet(DialogueSet *set, const char *path)
+// Read one chatter block's count and lines into *out at mood (the marker
+// already consumed). Returns 1 on success.
+static int ReadChatter(FILE *fp, char *line, size_t size, Chatter *out, ChatterMood mood)
 {
-    if (!set) return 0;
-    memset(set, 0, sizeof(*set));
+    int lineCount = 0;
+    if (ReadLine(fp, line, size) != READLINE_OK || !ParseWholeInt(line, &lineCount) ||
+        lineCount < 1 || lineCount > CHATTER_MAX_LINES) {
+        return 0;
+    }
+    for (int i = 0; i < lineCount; ++i) {
+        if (ReadLine(fp, line, size) != READLINE_OK) return 0;
+        if (line[0] == '\0' || strlen(line) >= CHATTER_MAX_LINE_LEN) return 0;
+        snprintf(out->lines[mood][i], sizeof(out->lines[mood][i]), "%.*s",
+                 (int)sizeof(out->lines[mood][i]) - 1, line);
+    }
+    out->lineCount[mood] = lineCount;
+    return 1;
+}
+
+// The chatter mood a marker line names, or -1 if it isn't one.
+static int ChatterMarker(const char *line)
+{
+    if (strcmp(line, "CHATTER") == 0) return CHATTER_ANY;
+    if (strcmp(line, "CHATTER NIGHT") == 0) return CHATTER_NIGHT;
+    if (strcmp(line, "CHATTER RAIN") == 0) return CHATTER_RAIN;
+    return -1;
+}
+
+// Parse a whole script: conversations into *set (or, with set NULL, only
+// checked), then chatter into *chatter. Both are zeroed first. Returns 1
+// if the script is valid.
+static int ParseScript(const char *path, DialogueSet *set, Chatter *chatter)
+{
+    if (set) memset(set, 0, sizeof(*set));
+    memset(chatter, 0, sizeof(*chatter));
     if (!path) return 0;
 
     FILE *fp = fopen(path, "r");
     if (!fp) return 0;
 
     char line[DIALOGUE_LINE_BUFFER];
+    Dialogue scratch;  // where conversations go when they're only checked
     int count = 0;
     int ok = ReadMarker(fp, line, sizeof(line), "LINES") &&
-             ReadConversation(fp, line, sizeof(line), &set->conversations[count++]);
+             ReadConversation(fp, line, sizeof(line), set ? &set->conversations[0] : &scratch);
+    count++;
+    int seenChatter[CHATTER_MOOD_COUNT] = { 0 };
+    int inChatter = 0;
     while (ok) {
         int result;
         do {
             result = ReadLine(fp, line, sizeof(line));
         } while (result == READLINE_OK && line[0] == '\0');
         if (result == READLINE_EOF) break;
-        ok = result == READLINE_OK && strcmp(line, "LINES") == 0 &&
-             count < DIALOGUE_MAX_CONVERSATIONS &&
-             ReadConversation(fp, line, sizeof(line), &set->conversations[count]) &&
-             set->conversations[count].lineCount > 0;
+        if (result != READLINE_OK) {
+            ok = 0;
+            break;
+        }
+        int mood = ChatterMarker(line);
+        if (mood >= 0) {
+            ok = !seenChatter[mood] && ReadChatter(fp, line, sizeof(line), chatter, (ChatterMood)mood);
+            seenChatter[mood] = 1;
+            inChatter = 1;
+            continue;
+        }
+        Dialogue *into = set ? &set->conversations[count < DIALOGUE_MAX_CONVERSATIONS ? count : 0]
+                             : &scratch;
+        ok = !inChatter && strcmp(line, "LINES") == 0 && count < DIALOGUE_MAX_CONVERSATIONS &&
+             ReadConversation(fp, line, sizeof(line), into) && into->lineCount > 0;
         count++;
     }
     fclose(fp);
     if (!ok) {
-        memset(set, 0, sizeof(*set));
+        if (set) memset(set, 0, sizeof(*set));
+        memset(chatter, 0, sizeof(*chatter));
         return 0;
     }
-    set->conversationCount = count;
+    if (set) set->conversationCount = count;
     return 1;
+}
+
+int LoadDialogueSet(DialogueSet *set, const char *path)
+{
+    if (!set) return 0;
+    Chatter ignored;
+    return ParseScript(path, set, &ignored);
+}
+
+int LoadChatter(Chatter *chatter, const char *path)
+{
+    if (!chatter) return 0;
+    return ParseScript(path, NULL, chatter);
+}
+
+int PickChatterMood(const Chatter *chatter, int night, int raining)
+{
+    if (!chatter) return -1;
+    if (raining && chatter->lineCount[CHATTER_RAIN] > 0) return CHATTER_RAIN;
+    if (night && chatter->lineCount[CHATTER_NIGHT] > 0) return CHATTER_NIGHT;
+    if (chatter->lineCount[CHATTER_ANY] > 0) return CHATTER_ANY;
+    return -1;
 }

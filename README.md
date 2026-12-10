@@ -124,8 +124,17 @@ After building, run the game:
   slants down and splashes on the ground, and sends the butterflies and fireflies into
   shelter. It shows only outdoors (maps marked `OUTDOORS`), but keeps changing while
   you're inside. It isn't saved: each session starts with its own (`weather.c`)
+- Days pass: a whole day takes 16 minutes, starting mid-morning. Dawn is rosy, dusk
+  amber, and night a deep blue, with house windows glowing, a soft light around you, and
+  fireflies over the town where butterflies flew by day. Like the weather, the time
+  shows only outdoors and isn't saved (`daynight.c`)
+- People remark on things as you pass: a speech bubble over their head for a few
+  seconds, at most two at once, each person quiet for a while afterwards. What they say
+  suits the moment, with lines for the rain and the night (indoors too, as they can see
+  out of the windows). Signs keep quiet
 - The FPS counter shows only in debug builds (production builds define `NDEBUG`),
-  along with the current weather; F1 steps through the weathers there
+  along with the weather and the time; there, F1 steps through the weathers and F2 jumps
+  the clock two hours
 - Every building can be entered: three shops (Tilly's General Store, Brannoc's Smithy
   and the Violet Phial apothecary) and seven homes, each with someone inside to talk
   to. Walking into a door fades to the interior; walking out of its doorway returns you
@@ -211,7 +220,8 @@ python3 tools/mapgen/mapgen.py
 Dialogue scripts live in `resources/dialogue/` (format documented in `dialogue.h`). A
 script is one or more `LINES` blocks, each a conversation: a count, then that many lines.
 The first block is the one played on a first talk; add more blocks to give someone more
-to say.
+to say. After them, optional `CHATTER`, `CHATTER NIGHT` and `CHATTER RAIN` blocks (a
+count, then up to 4 lines of at most 35 characters) hold what they say in passing.
 
 ## Project Structure
 
@@ -234,7 +244,8 @@ purple/
 │                             # parsing, data directory, atomic (crash-safe) file writes
 ├── actor.c/h                # Actor movement and tile collision resolution
 ├── tilemap.c/h              # Tile map parsing, tile/box collision, warp/NPC/item/enemy data
-├── dialogue.c/h             # Dialogue script parsing
+├── daynight.c/h             # Window-independent time of day (clock, daylight tint)
+├── dialogue.c/h             # Dialogue script parsing (conversations and chatter)
 ├── savegame.c/h             # Save-game persistence (room, spawn tile, collected items)
 ├── resource.c/h             # Resource file discovery with fallback paths
 ├── compile.sh               # Linux build script (production/debug/test/fuzz modes)
@@ -245,7 +256,7 @@ purple/
 │   ├── corpus/              # Fuzzing corpus, kept between runs (local only, git-ignored)
 │   ├── fuzz_actor_move.c          # Actor movement/collision fuzzer
 │   ├── fuzz_actor_animation.c     # Actor walk-cycle animation fuzzer
-│   ├── fuzz_combat.c              # Combat, gold, NPC, particle and weather fuzzer
+│   ├── fuzz_combat.c              # Combat, gold, NPC, chatter, particle, weather and clock fuzzer
 │   ├── fuzz_tilemap_parse.c       # Tile map file parser fuzzer (all sections)
 │   ├── fuzz_dialogue_parse.c      # Dialogue script parser fuzzer
 │   ├── fuzz_savegame_load.c       # Save-game file parser fuzzer
@@ -272,7 +283,7 @@ purple/
 
 ### Unit Tests
 
-The project includes 313 unit tests covering:
+The project includes 325 unit tests covering:
 
 - Actor movement, tile collision resolution, corner assist through doorways, and
   walk-cycle animation
@@ -284,6 +295,11 @@ The project includes 313 unit tests covering:
   nearby player, and finding who the player faces
 - Particles: capacity and bad input, bursts spreading and settling, footstep dust only
   while walking, ambient particles kept stocked in view, and fading in and out
+- Day and night: a whole day in its length, dark at night and light by day, a tint that
+  never jumps, and the clock's text
+- Chatter: people nearby pipe up (signs and people out of range don't), at most two at
+  once, lines suiting the rain and the night, never the same twice running, and quiet
+  after being talked to
 - Weather: every kind turns up (clear most often), changes come only through a gradual
   fade, spells last their length, only storms strike lightning, rain splashes follow the
   rain, and bad input is safe
@@ -300,9 +316,10 @@ The project includes 313 unit tests covering:
   game's spawn is open ground, item ids are unique and don't clash with shop wares,
   every dialogue line fits the dialogue box, and no shown text uses a character the font
   lacks
-- Dialogue script parsing, including scripts with several conversations (valid and
-  malformed input), and choosing a conversation (the first on a first talk, never the
-  same twice in a row)
+- Dialogue script parsing, including scripts with several conversations and chatter
+  blocks (valid and malformed input), choosing a conversation (the first on a first
+  talk, never the same twice in a row), and every townsperson having chatter for each
+  moment
 - Save-game persistence, including gold and potions and saves from before gold existed
   (valid and malformed input)
 - Shared file helpers (line reading, strict integer/field parsing, atomic writes)
@@ -326,12 +343,14 @@ Seven libFuzzer targets provide coverage-guided testing:
    times) against enemies and strolling NPCs and checks health, timers, knockback, gold
    drops and pickup, that nothing ends up in a wall, that slimes never move into one
    another, that NPCs stay on their leash and never walk into anyone or onto a door, that
-   particles stay bounded and finite, and that the weather stays in range and never jumps
+   particles stay bounded and finite, that the weather stays in range and never jumps,
+   and that the clock and chatter stay in range
 4. **fuzz_tilemap_parse**: Tests the tile map file parser (including the `OVERLAY`,
    `WARPS`, `NPCS`, `ITEMS`, `ENEMIES` and `AMBIENT` sections and the `OUTDOORS` marker)
    against malformed input
 5. **fuzz_dialogue_parse**: Tests the dialogue script parser (one conversation or
-   several) against malformed input, and checks conversation choice on what it parses
+   several, and chatter) against malformed input, and checks conversation and chatter
+   choice on what it parses
 6. **fuzz_savegame_load**: Tests the save-game file parser against malformed input
 7. **fuzz_resource_path**: Tests resource path discovery
 

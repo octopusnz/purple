@@ -14,3 +14,19 @@ LINES
 2
 Two hits for a slime with that old blade.
 Brannoc's steel takes one. Worth saving up for, I'd say.
+
+CHATTER
+3
+Watch the trees. Always.
+Slimes up the road. Stay sharp.
+Nothing gets past this post.
+
+CHATTER NIGHT
+2
+Long watch tonight.
+Something's moving in the trees.
+
+CHATTER RAIN
+2
+Rain down the back of my neck.
+Even slimes hate this weather.

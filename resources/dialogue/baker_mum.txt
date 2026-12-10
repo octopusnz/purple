@@ -13,3 +13,19 @@ LINES
 2
 Honey loaves need honey from the east garden.
 The bees do the hard part. I just do the kneading.
+
+CHATTER
+3
+Honey loaves, out of the oven!
+Where's that child got to?
+Mind, the tray's still hot.
+
+CHATTER NIGHT
+2
+Dough's rising for the morning.
+Up before dawn, me. Always.
+
+CHATTER RAIN
+2
+Rain's no good for the crust.
+Wet days, folk want warm bread.

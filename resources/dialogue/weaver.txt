@@ -13,3 +13,19 @@ LINES
 2
 Every thread in Lilac Hollow passes through these looms.
 Your cloak could use mending, by the way.
+
+CHATTER
+3
+Banners for the festival!
+Careful near the looms!
+Purple dye, the finest!
+
+CHATTER NIGHT
+2
+Weaving by candlelight again.
+One more row. Just one more.
+
+CHATTER RAIN
+2
+Damp makes the wool so heavy.
+Rain on the roof, loom clacking.

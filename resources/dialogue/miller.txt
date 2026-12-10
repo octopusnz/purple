@@ -12,3 +12,19 @@ LINES
 2
 My wife does the counting, I do the grinding.
 Between us we keep the whole town in bread.
+
+CHATTER
+3
+Come on, wind. Blow!
+Flour for the whole town, soon.
+The sails are barely turning.
+
+CHATTER NIGHT
+2
+Wind's picking up tonight.
+The mill creaks in the dark.
+
+CHATTER RAIN
+2
+Rain's no good, I need wind!
+Wet sacks make sad flour.

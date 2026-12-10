@@ -21,6 +21,7 @@
 #include "../npc.h"
 #include "../particles.h"
 #include "../weather.h"
+#include "../daynight.h"
 #include "../resource.h"
 #include "../savegame.h"
 #include "../tilemap.h"
@@ -2694,6 +2695,104 @@ void test_ShippedDialogue_PeopleVarySignsDont(void) {
     }
 }
 
+void test_ShippedDialogue_PeopleChatterSignsDont(void) {
+    // Every townsperson has something to say in passing at any time, at
+    // night and in the rain; signs never pipe up.
+    static TileMap map;
+    for (size_t m = 0; m < SHIPPED_MAP_COUNT; ++m) {
+        LoadShippedMap(&map, SHIPPED_MAPS[m]);
+        for (int i = 0; i < map.npcCount; ++i) {
+            const char *file = map.npcs[i].dialogueFile;
+            char path[512];
+            snprintf(path, sizeof(path), "%s/%s", find_resource_directory(), file);
+            static Chatter chatter;
+            TEST_ASSERT_TRUE_MESSAGE(LoadChatter(&chatter, path), file);
+            int sign = strncmp(file, "dialogue/sign_", 14) == 0;
+            for (int mood = 0; mood < CHATTER_MOOD_COUNT; ++mood) {
+                if (sign) {
+                    TEST_ASSERT_EQUAL_INT_MESSAGE(0, chatter.lineCount[mood], file);
+                } else {
+                    TEST_ASSERT_TRUE_MESSAGE(chatter.lineCount[mood] >= 2, file);
+                }
+            }
+        }
+    }
+}
+
+// ---- Chatter (remarks in passing) ----
+
+void test_LoadChatter_ReadsEachMood(void) {
+    const char *path = WriteTempDialogueFile(
+        "LINES\n1\nHello.\n\nLINES\n1\nAgain?\n\n"
+        "CHATTER\n2\nNice day.\nHm.\n\nCHATTER RAIN\n1\nWet!\n\nCHATTER NIGHT\n3\nA\nB\nC\n");
+    TEST_ASSERT_NOT_NULL(path);
+    static Chatter chatter;
+    TEST_ASSERT_TRUE(LoadChatter(&chatter, path));
+    TEST_ASSERT_EQUAL_INT(2, chatter.lineCount[CHATTER_ANY]);
+    TEST_ASSERT_EQUAL_INT(1, chatter.lineCount[CHATTER_RAIN]);
+    TEST_ASSERT_EQUAL_INT(3, chatter.lineCount[CHATTER_NIGHT]);
+    TEST_ASSERT_EQUAL_STRING("Hm.", chatter.lines[CHATTER_ANY][1]);
+    TEST_ASSERT_EQUAL_STRING("Wet!", chatter.lines[CHATTER_RAIN][0]);
+    // The conversations still load, untouched by the chatter after them.
+    static DialogueSet set;
+    TEST_ASSERT_TRUE(LoadDialogueSet(&set, path));
+    TEST_ASSERT_EQUAL_INT(2, set.conversationCount);
+    TEST_ASSERT_EQUAL_STRING("Again?", set.conversations[1].lines[0]);
+    Dialogue first;
+    TEST_ASSERT_TRUE(LoadDialogue(&first, path));
+    // No chatter at all is fine too.
+    path = WriteTempDialogueFile("LINES\n1\nHello.\n");
+    TEST_ASSERT_TRUE(LoadChatter(&chatter, path));
+    for (int mood = 0; mood < CHATTER_MOOD_COUNT; ++mood) TEST_ASSERT_EQUAL_INT(0, chatter.lineCount[mood]);
+}
+
+void test_LoadChatter_RejectsMalformedChatter(void) {
+    const char *bad[] = {
+        "CHATTER\n1\nHi.\nLINES\n1\nLater.\n",           // conversations come first
+        "CHATTER\n1\nHi.\nCHATTER\n1\nAgain.\n",         // each mood once
+        "CHATTER\n0\n",                                   // nothing to say
+        "CHATTER\n5\nA\nB\nC\nD\nE\n",                    // over CHATTER_MAX_LINES
+        "CHATTER\n2\nOnly one.\n",                        // fewer lines than the count
+        "CHATTER\n1\nThis remark is far too long for a bubble.\n",  // 36+ characters
+        "CHATTER\n2\nFine.\n\n",                          // an empty line
+        "CHATTER SNOW\n1\nBrr.\n",                        // unknown mood
+        "chatter\n1\nHi.\n",                              // markers are case-sensitive
+        "CHATTER\n1\nHi.\nmore\n",                        // stray text after
+    };
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i) {
+        char content[256];
+        snprintf(content, sizeof(content), "LINES\n1\nHello.\n%s", bad[i]);
+        const char *path = WriteTempDialogueFile(content);
+        TEST_ASSERT_NOT_NULL(path);
+        static Chatter chatter;
+        static DialogueSet set;
+        TEST_ASSERT_FALSE_MESSAGE(LoadChatter(&chatter, path), bad[i]);
+        TEST_ASSERT_FALSE_MESSAGE(LoadDialogueSet(&set, path), bad[i]);
+        for (int mood = 0; mood < CHATTER_MOOD_COUNT; ++mood) TEST_ASSERT_EQUAL_INT(0, chatter.lineCount[mood]);
+    }
+    // Exactly 35 characters is the most that fits.
+    const char *path = WriteTempDialogueFile("LINES\n1\nHi.\nCHATTER\n1\n12345678901234567890123456789012345\n");
+    static Chatter chatter;
+    TEST_ASSERT_TRUE(LoadChatter(&chatter, path));
+    TEST_ASSERT_FALSE(LoadChatter(NULL, path));
+    TEST_ASSERT_FALSE(LoadChatter(&chatter, NULL));
+}
+
+void test_PickChatterMood_RainThenNightThenAnyTime(void) {
+    Chatter all = { .lineCount = { 1, 1, 1 } };
+    TEST_ASSERT_EQUAL_INT(CHATTER_ANY, PickChatterMood(&all, 0, 0));
+    TEST_ASSERT_EQUAL_INT(CHATTER_NIGHT, PickChatterMood(&all, 1, 0));
+    TEST_ASSERT_EQUAL_INT(CHATTER_RAIN, PickChatterMood(&all, 0, 1));
+    TEST_ASSERT_EQUAL_INT(CHATTER_RAIN, PickChatterMood(&all, 1, 1));  // a rainy night: rain
+    Chatter plain = { .lineCount = { 2, 0, 0 } };
+    TEST_ASSERT_EQUAL_INT(CHATTER_ANY, PickChatterMood(&plain, 1, 1));  // falls back
+    Chatter nightOnly = { .lineCount = { 0, 2, 0 } };
+    TEST_ASSERT_EQUAL_INT(-1, PickChatterMood(&nightOnly, 0, 0));      // nothing for daytime
+    Chatter none = { .lineCount = { 0, 0, 0 } };
+    TEST_ASSERT_EQUAL_INT(-1, PickChatterMood(&none, 1, 1));
+    TEST_ASSERT_EQUAL_INT(-1, PickChatterMood(NULL, 0, 0));
+}
+
 // ---- Dialogue sets (several conversations per script) ----
 
 void test_LoadDialogueSet_ReadsEveryConversation(void) {
@@ -2847,6 +2946,11 @@ void test_ShippedText_UsesOnlyCharactersTheFontHas(void) {
             for (int c = 0; c < script.conversationCount; ++c) {
                 const Dialogue *dialogue = &script.conversations[c];
                 for (int l = 0; l < dialogue->lineCount; ++l) AssertFontCanDraw(dialogue->lines[l]);
+            }
+            static Chatter chatter;
+            TEST_ASSERT_TRUE(LoadChatter(&chatter, path));
+            for (int mood = 0; mood < CHATTER_MOOD_COUNT; ++mood) {
+                for (int l = 0; l < chatter.lineCount[mood]; ++l) AssertFontCanDraw(chatter.lines[mood][l]);
             }
         }
         for (int i = 0; i < map.itemCount; ++i) AssertFontCanDraw(map.items[i].name);
@@ -3604,6 +3708,206 @@ void test_NpcInFront_FindsWhoThePlayerFaces(void) {
     TEST_ASSERT_EQUAL_INT(0, InFront(npcs, 2, ActorAtTile(7, 5, DIR_LEFT)));
     TEST_ASSERT_EQUAL_INT(-1, NpcInFront(NULL, 2, &far));
     TEST_ASSERT_EQUAL_INT(-1, NpcInFront(npcs, 2, NULL));
+}
+
+// A chatty person: three lines for each mood.
+static Chatter ChattyLines(void) {
+    Chatter c;
+    memset(&c, 0, sizeof(c));
+    const char *words[CHATTER_MOOD_COUNT] = { "Day", "Night", "Rain" };
+    for (int mood = 0; mood < CHATTER_MOOD_COUNT; ++mood) {
+        c.lineCount[mood] = 3;
+        for (int l = 0; l < 3; ++l) snprintf(c.lines[mood][l], sizeof(c.lines[mood][l]), "%s %d", words[mood], l);
+    }
+    return c;
+}
+
+void test_UpdateChatter_PeopleNearbyPipeUp(void) {
+    TileMap map;
+    MakeOpenMap(&map, 20, 20);
+    AddNpc(&map, 5, 5, NPC_PERSON_SPRITE, "");    // near the player
+    AddNpc(&map, 18, 18, NPC_PERSON_SPRITE, "");  // far away
+    AddNpc(&map, 6, 6, NPC_SIGN_SPRITE, "");      // a sign, near
+    NpcActor npcs[3];
+    SpawnNpcActors(&map, npcs, 3, 4u);
+    Chatter chatter[3] = { ChattyLines(), ChattyLines(), ChattyLines() };
+    Actor player = ActorAtTile(7, 5, DIR_LEFT);
+    int spoke[3] = { 0, 0, 0 };
+    for (int frame = 0; frame < (int)(60.0f * (CHATTER_FIRST_MAX + 0.5f)); ++frame) {
+        UpdateChatter(npcs, chatter, 3, &player, 0, 0, 1.0f / 60.0f);
+        for (int i = 0; i < 3; ++i) spoke[i] |= npcs[i].bubbleTimer > 0.0f;
+    }
+    TEST_ASSERT_TRUE(spoke[0]);   // within CHATTER_FIRST_MAX of arriving
+    TEST_ASSERT_FALSE(spoke[1]);  // out of range
+    TEST_ASSERT_FALSE(spoke[2]);  // signs never chat
+}
+
+void test_UpdateChatter_SuitsTheMomentAndVaries(void) {
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    AddNpc(&map, 5, 5, NPC_PERSON_SPRITE, "");
+    NpcActor npc;
+    SpawnNpcActors(&map, &npc, 1, 9u);
+    Chatter chatter = ChattyLines();
+    Actor player = ActorAtTile(6, 6, DIR_UP);
+    int remarks = 0;
+    int lastLine = -1;
+    int prevTimer = 0;
+    // Ten minutes in the rain: every remark is a rain line, never the same
+    // one twice running, and remarks are spaced by at least the gap.
+    float sinceLast = 1e9f;
+    for (int frame = 0; frame < 60 * 600; ++frame) {
+        UpdateChatter(&npc, &chatter, 1, &player, 1, 1, 1.0f / 60.0f);
+        sinceLast += 1.0f / 60.0f;
+        int talking = npc.bubbleTimer > 0.0f;
+        if (talking && !prevTimer) {
+            remarks++;
+            TEST_ASSERT_EQUAL_INT(CHATTER_RAIN, npc.bubbleMood);
+            TEST_ASSERT_NOT_EQUAL(lastLine, npc.bubbleLine);
+            TEST_ASSERT_TRUE(npc.bubbleLine >= 0 && npc.bubbleLine < 3);
+            TEST_ASSERT_TRUE(sinceLast >= CHATTER_BUBBLE_TIME + CHATTER_GAP_MIN - 0.05f);
+            lastLine = npc.bubbleLine;
+            sinceLast = 0.0f;
+        }
+        prevTimer = talking;
+    }
+    // Every 23.5-48.5 s: roughly 12-25 remarks in ten minutes.
+    TEST_ASSERT_TRUE(remarks >= 11 && remarks <= 26);
+}
+
+void test_UpdateChatter_AtMostTwoAtOnce(void) {
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    for (int i = 0; i < 6; ++i) AddNpc(&map, 3 + i, 5, NPC_PERSON_SPRITE, "");
+    NpcActor npcs[6];
+    SpawnNpcActors(&map, npcs, 6, 2u);
+    for (int i = 0; i < 6; ++i) npcs[i].chatterGap = 0.0f;  // all keen to talk
+    Chatter chatter[6];
+    for (int i = 0; i < 6; ++i) chatter[i] = ChattyLines();
+    Actor player = ActorAtTile(5, 7, DIR_UP);
+    int peak = 0;
+    for (int frame = 0; frame < 60 * 120; ++frame) {
+        UpdateChatter(npcs, chatter, 6, &player, 0, 0, 1.0f / 60.0f);
+        int talking = 0;
+        for (int i = 0; i < 6; ++i) talking += npcs[i].bubbleTimer > 0.0f;
+        TEST_ASSERT_TRUE(talking <= CHATTER_MAX_BUBBLES);
+        if (talking > peak) peak = talking;
+    }
+    TEST_ASSERT_EQUAL_INT(CHATTER_MAX_BUBBLES, peak);
+}
+
+void test_UpdateChatter_QuietWhenHushedOrWithNothingToSay(void) {
+    TileMap map;
+    MakeOpenMap(&map, 12, 12);
+    AddNpc(&map, 5, 5, NPC_PERSON_SPRITE, "");
+    NpcActor npc;
+    SpawnNpcActors(&map, &npc, 1, 3u);
+    npc.chatterGap = 0.0f;
+    Chatter chatter = ChattyLines();
+    Actor player = ActorAtTile(6, 5, DIR_LEFT);
+    UpdateChatter(&npc, &chatter, 1, &player, 0, 0, 0.016f);
+    TEST_ASSERT_TRUE(npc.bubbleTimer > 0.0f);
+    HushNpc(&npc);  // the player started talking to them
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, npc.bubbleTimer);
+    UpdateChatter(&npc, &chatter, 1, &player, 0, 0, 0.016f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, npc.bubbleTimer);  // and the gap still holds
+    // Someone with nothing for the moment says nothing.
+    Chatter nightOnly;
+    memset(&nightOnly, 0, sizeof(nightOnly));
+    nightOnly.lineCount[CHATTER_NIGHT] = 1;
+    snprintf(nightOnly.lines[CHATTER_NIGHT][0], CHATTER_MAX_LINE_LEN, "Late.");
+    npc.chatterGap = 0.0f;
+    UpdateChatter(&npc, &nightOnly, 1, &player, 0, 0, 0.016f);
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, npc.bubbleTimer);
+    UpdateChatter(&npc, &nightOnly, 1, &player, 1, 0, 0.016f);
+    TEST_ASSERT_TRUE(npc.bubbleTimer > 0.0f);
+    // Bad input is safe.
+    UpdateChatter(NULL, &chatter, 1, &player, 0, 0, 0.016f);
+    UpdateChatter(&npc, NULL, 1, &player, 0, 0, 0.016f);
+    UpdateChatter(&npc, &chatter, 1, NULL, 0, 0, 0.016f);
+    UpdateChatter(&npc, &chatter, 1, &player, 0, 0, NAN);
+    HushNpc(NULL);
+    TEST_ASSERT_TRUE(npc.bubbleTimer >= 0.0f && npc.bubbleTimer <= CHATTER_BUBBLE_TIME);
+}
+
+// ==================== Day and night ====================
+
+void test_DayClock_RunsAWholeDayInDayLength(void) {
+    DayClock clock;
+    InitDayClock(&clock, DAY_START_HOUR);
+    TEST_ASSERT_EQUAL_FLOAT(DAY_START_HOUR, clock.hour);
+    TEST_ASSERT_EQUAL_INT(0, clock.day);
+    for (int frame = 0; frame < (int)(DAY_LENGTH * 60.0f); ++frame) AdvanceDayClock(&clock, 1.0f / 60.0f);
+    // Round again (to within a minute or so: 57,600 small float steps
+    // round a little each).
+    TEST_ASSERT_FLOAT_WITHIN(0.03f, DAY_START_HOUR, clock.hour);
+    TEST_ASSERT_EQUAL_INT(1, clock.day);                            // past one midnight
+    AdvanceDayClock(&clock, DAY_LENGTH / 2.0f);                     // half a day on
+    TEST_ASSERT_FLOAT_WITHIN(0.03f, DAY_START_HOUR + 12.0f, clock.hour);
+    // A huge step moves at most a day; bad steps don't move it.
+    AdvanceDayClock(&clock, 1e9f);
+    TEST_ASSERT_TRUE(clock.hour >= 0.0f && clock.hour < 24.0f);
+    TEST_ASSERT_EQUAL_INT(2, clock.day);
+    float hour = clock.hour;
+    AdvanceDayClock(&clock, NAN);
+    AdvanceDayClock(&clock, -5.0f);
+    AdvanceDayClock(&clock, INFINITY);
+    TEST_ASSERT_EQUAL_FLOAT(hour, clock.hour);
+    InitDayClock(&clock, 30.0f);  // wraps
+    TEST_ASSERT_EQUAL_FLOAT(6.0f, clock.hour);
+    InitDayClock(&clock, -1.0f);
+    TEST_ASSERT_EQUAL_FLOAT(23.0f, clock.hour);
+    InitDayClock(&clock, NAN);
+    TEST_ASSERT_EQUAL_FLOAT(DAY_START_HOUR, clock.hour);
+    InitDayClock(NULL, 1.0f);  // must not crash
+    AdvanceDayClock(NULL, 1.0f);
+}
+
+void test_NightAmount_DarkAtNightLightByDay(void) {
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, NightAmount(12.0f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, NightAmount(8.0f));
+    TEST_ASSERT_EQUAL_FLOAT(0.0f, NightAmount(17.5f));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, NightAmount(0.0f));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, NightAmount(3.0f));
+    TEST_ASSERT_EQUAL_FLOAT(1.0f, NightAmount(22.0f));
+    // Dawn lightens and dusk darkens steadily, minute by minute.
+    for (float h = 5.0f; h < 7.0f; h += 1.0f / 60.0f) TEST_ASSERT_TRUE(NightAmount(h + 1.0f / 60.0f) <= NightAmount(h));
+    for (float h = 18.0f; h < 21.0f; h += 1.0f / 60.0f) TEST_ASSERT_TRUE(NightAmount(h + 1.0f / 60.0f) >= NightAmount(h));
+    TEST_ASSERT_TRUE(NightAmount(6.0f) > 0.0f && NightAmount(6.0f) < 1.0f);
+    TEST_ASSERT_EQUAL_FLOAT(NightAmount(1.0f), NightAmount(25.0f));  // wraps
+    TEST_ASSERT_TRUE(isfinite(NightAmount(NAN)));
+}
+
+void test_DaylightTint_WhiteByDayBlueAtNightAndSmooth(void) {
+    Color noon = DaylightTint(12.0f);
+    TEST_ASSERT_EQUAL_UINT8(255, noon.r);
+    TEST_ASSERT_EQUAL_UINT8(255, noon.g);
+    TEST_ASSERT_EQUAL_UINT8(255, noon.b);
+    Color midnight = DaylightTint(0.0f);
+    TEST_ASSERT_TRUE(midnight.b > midnight.r && midnight.r < 128);  // dark and blue
+    Color dusk = DaylightTint(19.0f);
+    TEST_ASSERT_TRUE(dusk.r > dusk.b);                               // warm
+    // No jumps: a minute never changes any channel by more than a little,
+    // including across midnight.
+    for (int minute = 0; minute <= 24 * 60; ++minute) {
+        Color a = DaylightTint((float)minute / 60.0f);
+        Color b = DaylightTint((float)(minute + 1) / 60.0f);
+        TEST_ASSERT_TRUE(abs(a.r - b.r) <= 3 && abs(a.g - b.g) <= 3 && abs(a.b - b.b) <= 3);
+        TEST_ASSERT_EQUAL_UINT8(255, a.a);
+    }
+    Color wrapped = DaylightTint(24.0f);
+    TEST_ASSERT_EQUAL_UINT8(midnight.b, wrapped.b);
+}
+
+void test_FormatClock_TwentyFourHourTime(void) {
+    char text[8];
+    TEST_ASSERT_EQUAL_STRING("09:30", FormatClock(9.5f, text, (int)sizeof(text)));
+    TEST_ASSERT_EQUAL_STRING("00:00", FormatClock(0.0f, text, (int)sizeof(text)));
+    TEST_ASSERT_EQUAL_STRING("23:59", FormatClock(23.999f, text, (int)sizeof(text)));
+    TEST_ASSERT_EQUAL_STRING("01:00", FormatClock(25.0f, text, (int)sizeof(text)));
+    char tiny[3] = "xx";
+    TEST_ASSERT_EQUAL_STRING("", FormatClock(9.0f, tiny, (int)sizeof(tiny)));
+    TEST_ASSERT_NULL(FormatClock(9.0f, NULL, 8));
 }
 
 // ==================== Particles ====================
@@ -4813,6 +5117,18 @@ int main(void) {
     RUN_TEST(test_Weather_RainFogAndGloomByKind);
     RUN_TEST(test_Weather_BadInputIsSafe);
     RUN_TEST(test_EmitRainSplashes_FollowTheRain);
+    RUN_TEST(test_ShippedDialogue_PeopleChatterSignsDont);
+    RUN_TEST(test_LoadChatter_ReadsEachMood);
+    RUN_TEST(test_LoadChatter_RejectsMalformedChatter);
+    RUN_TEST(test_PickChatterMood_RainThenNightThenAnyTime);
+    RUN_TEST(test_UpdateChatter_PeopleNearbyPipeUp);
+    RUN_TEST(test_UpdateChatter_SuitsTheMomentAndVaries);
+    RUN_TEST(test_UpdateChatter_AtMostTwoAtOnce);
+    RUN_TEST(test_UpdateChatter_QuietWhenHushedOrWithNothingToSay);
+    RUN_TEST(test_DayClock_RunsAWholeDayInDayLength);
+    RUN_TEST(test_NightAmount_DarkAtNightLightByDay);
+    RUN_TEST(test_DaylightTint_WhiteByDayBlueAtNightAndSmooth);
+    RUN_TEST(test_FormatClock_TwentyFourHourTime);
     RUN_TEST(test_CommitAtomicWrite_SyncsAndReplaces);
     RUN_TEST(test_KenneySheets_LoadWithExpectedLayout);
     RUN_TEST(test_DecodeTileArt_MapsIdsToSheets);

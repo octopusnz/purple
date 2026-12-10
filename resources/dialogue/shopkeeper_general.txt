@@ -13,3 +13,19 @@ LINES
 2
 Rope's always handy. You never know when you'll need rope.
 Lamp oil too. The Old Wood gets dark under those trees.
+
+CHATTER
+3
+Rope, oil, honey! Have a look!
+A bit of everything at Tilly's!
+Fresh stock in this morning!
+
+CHATTER NIGHT
+2
+Late customer? Come in, come in.
+Lamp oil sells well at night.
+
+CHATTER RAIN
+2
+Come in out of the rain!
+Rainy days are slow days.

@@ -13,3 +13,19 @@ LINES
 2
 Slimes, eh? Their goo gets everywhere. Ruins a good edge.
 Clean your blade after. Trust me.
+
+CHATTER
+3
+Steel's the game!
+Sixty gold. Not a coin less.
+Hear that? Good steel rings.
+
+CHATTER NIGHT
+2
+The forge glows best at night.
+Working late. Steel won't wait.
+
+CHATTER RAIN
+2
+Rain hisses on a hot blade.
+Keep that blade dry, mind.

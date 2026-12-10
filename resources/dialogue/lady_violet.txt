@@ -13,3 +13,19 @@ LINES
 2
 The weaver buys my violets for her dye.
 Every purple banner in town started in this garden.
+
+CHATTER
+3
+The violets are blooming!
+Do mind the flower beds.
+Purple, purple, everywhere.
+
+CHATTER NIGHT
+2
+The night phlox smells divine.
+Moonlight suits the violets.
+
+CHATTER RAIN
+2
+The garden is drinking it up.
+Lovely rain for the roses.

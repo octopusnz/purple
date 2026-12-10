@@ -14,3 +14,19 @@ LINES
 2
 My shed key was older than me, and twice as rusty.
 I keep meaning to have Brannoc cut a new one.
+
+CHATTER
+3
+The pears are nearly ripe!
+Seen my shed key anywhere?
+Smell the amber pears!
+
+CHATTER NIGHT
+2
+The orchard's lovely at night.
+Something's nibbling the pears.
+
+CHATTER RAIN
+2
+Rain makes the pears swell!
+The orchard is singing in this.

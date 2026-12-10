@@ -13,3 +13,19 @@ LINES
 2
 I got stung eleven times my first summer.
 Now they barely notice me. I'm just part of the garden.
+
+CHATTER
+3
+Slow and calm, little ones.
+Hear that hum? Happy bees.
+Lavender honey this year.
+
+CHATTER NIGHT
+2
+The hives are asleep. Shh.
+Bees don't fly at night, you know.
+
+CHATTER RAIN
+2
+The bees are sulking indoors.
+No honey flying in this weather.

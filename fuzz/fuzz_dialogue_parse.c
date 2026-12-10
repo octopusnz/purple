@@ -14,6 +14,7 @@
       - Malformed/out-of-range line count
       - Missing lines (EOF before `count` lines are read)
       - Lines at or beyond DIALOGUE_MAX_LINE_LEN (must reject, not truncate)
+      - Malformed CHATTER / CHATTER NIGHT / CHATTER RAIN blocks
       - Binary content and embedded null bytes
 
     Invariants asserted after each LoadDialogue call:
@@ -31,6 +32,14 @@
       6. Talking repeatedly (NextConversation) always picks a conversation
          that exists, the first talk picks the first, and no talk repeats
          the one before it (when there's more than one)
+
+    And after LoadChatter on the same bytes:
+      7. It succeeds exactly when LoadDialogueSet does; every mood's count
+         is within [0, CHATTER_MAX_LINES] (all 0 on failure), and every
+         line is a non-empty, null-terminated string shorter than
+         CHATTER_MAX_LINE_LEN
+      8. PickChatterMood names a mood with lines, or -1 only when none
+         suits
 ========================================================================= */
 
 #include <stdint.h>
@@ -105,6 +114,35 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             last = next;
         }
     }
+
+    /* ----- Invariants 7-8: chatter ----- */
+    static Chatter chatter;
+    int chatterOk = LoadChatter(&chatter, s_path);
+    if (chatterOk != setOk) __builtin_trap();
+    for (int mood = 0; mood < CHATTER_MOOD_COUNT; ++mood) {
+        int n = chatter.lineCount[mood];
+        if (n < 0 || n > CHATTER_MAX_LINES || (!chatterOk && n != 0)) __builtin_trap();
+        for (int i = 0; i < n; ++i) {
+            size_t len = strlen(chatter.lines[mood][i]);
+            if (len == 0 || len >= CHATTER_MAX_LINE_LEN) __builtin_trap();
+        }
+    }
+    for (int night = 0; night <= 1; ++night) {
+        for (int raining = 0; raining <= 1; ++raining) {
+            int mood = PickChatterMood(&chatter, night, raining);
+            if (mood == -1) {
+                if (chatter.lineCount[CHATTER_ANY] > 0 ||
+                    (night && chatter.lineCount[CHATTER_NIGHT] > 0) ||
+                    (raining && chatter.lineCount[CHATTER_RAIN] > 0)) {
+                    __builtin_trap();
+                }
+            } else if (mood < 0 || mood >= CHATTER_MOOD_COUNT || chatter.lineCount[mood] == 0) {
+                __builtin_trap();
+            }
+        }
+    }
+    (void)LoadChatter(NULL, s_path);
+    (void)LoadChatter(&chatter, NULL);
 
     /* NULL/empty-path safety, mirroring LoadTileMap's contract. */
     Dialogue d2;

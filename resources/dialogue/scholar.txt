@@ -14,3 +14,19 @@ LINES
 2
 The Old Wood had a name once. Nobody wrote it down.
 That sort of thing keeps a historian up at night.
+
+CHATTER
+3
+Shh! Chapter seven!
+The well predates the town...
+Fascinating. Truly.
+
+CHATTER NIGHT
+2
+One more chapter. Then bed.
+Candle's nearly out. Again.
+
+CHATTER RAIN
+2
+Perfect weather for reading.
+Rain and old books. Bliss.

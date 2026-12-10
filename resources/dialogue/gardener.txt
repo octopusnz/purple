@@ -12,3 +12,19 @@ LINES
 2
 Saw a slime at the edge of the Wood last week.
 It ate a whole cabbage and looked very pleased with itself.
+
+CHATTER
+3
+Don't eat the red ones.
+Marigolds love a bit of sun.
+Mushrooms are coming up nicely.
+
+CHATTER NIGHT
+2
+The mushrooms like the dark.
+Night's when the slugs come out.
+
+CHATTER RAIN
+2
+Ha! Mushroom weather, this.
+My marigolds are drowning!

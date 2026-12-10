@@ -13,3 +13,19 @@ LINES
 2
 My husband talks to the sails, you know.
 I talk to the flour. It listens better.
+
+CHATTER
+3
+Supper's at six. Tell him!
+Two hundred sacks. Or was it...
+No wind, no flour, no bread.
+
+CHATTER NIGHT
+2
+He's still out at the mill.
+Late again. That husband of mine.
+
+CHATTER RAIN
+2
+He'll come home soaked again.
+Rain on the roof. Cosy, isn't it?

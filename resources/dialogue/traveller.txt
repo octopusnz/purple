@@ -14,3 +14,19 @@ LINES
 2
 They say the well here is older than the town.
 On the Saltmarsh, they say the same about the mud.
+
+CHATTER
+3
+Good ale, better bread!
+Long road from Saltmarsh.
+Nobody's robbed me yet!
+
+CHATTER NIGHT
+2
+Is there an inn here?
+Stars are bright out here.
+
+CHATTER RAIN
+2
+Just my luck, rain again.
+The Saltmarsh Road will be mud.

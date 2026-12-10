@@ -12,3 +12,19 @@ LINES
 2
 Nothing ever happens down this end of town.
 I'd ask for the north post, but I hear it's all slimes now.
+
+CHATTER
+3
+Four hundred and twelve trees.
+Quiet. Very quiet.
+Was that thirteen? Start again.
+
+CHATTER NIGHT
+2
+Can't count trees in the dark.
+Owls for company tonight.
+
+CHATTER RAIN
+2
+Wet trees. Still four hundred.
+At least the rain is something.

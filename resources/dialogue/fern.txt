@@ -13,3 +13,19 @@ LINES
 2
 Granny Bramble taught me which flowers keep their colour.
 The violets keep it best. Lady Violet won't hear otherwise.
+
+CHATTER
+3
+Ooh, that one would press nicely.
+Excuse the clutter, dear!
+Petals everywhere, sorry!
+
+CHATTER NIGHT
+2
+Pressing flowers by candlelight.
+The moon makes the petals glow.
+
+CHATTER RAIN
+2
+Hear that rain on the roof?
+A good day for pressing indoors.

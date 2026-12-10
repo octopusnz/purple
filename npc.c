@@ -61,8 +61,10 @@ int SpawnNpcActors(const TileMap *map, NpcActor *npcs, int max, unsigned int see
             // step; "| 1" keeps the state nonzero.
             .rng = (seed ^ ((unsigned int)(i + 1) * 2246822519u)) | 1u
         };
-        // Stagger the first decision so everyone doesn't set off at once.
+        // Stagger the first decision so everyone doesn't set off at once,
+        // and likewise the first remark.
         npcs[i].wanderTimer = (float)(NextNpcRandom(&npcs[i].rng) % 2001u) / 1000.0f;
+        npcs[i].chatterGap = CHATTER_FIRST_MAX * (float)(NextNpcRandom(&npcs[i].rng) % 1001u) / 1000.0f;
     }
     return count;
 }
@@ -221,4 +223,51 @@ int NpcInFront(const NpcActor *npcs, int count, const Actor *player)
         }
     }
     return best;
+}
+
+void HushNpc(NpcActor *npc)
+{
+    if (npc) npc->bubbleTimer = 0.0f;
+}
+
+void UpdateChatter(NpcActor *npcs, const Chatter *chatter, int count, const Actor *player,
+                   int night, int raining, float deltaTime)
+{
+    if (!npcs || !chatter || count <= 0) return;
+    if (count > TILEMAP_MAX_NPCS) count = TILEMAP_MAX_NPCS;
+    float dt = (isfinite(deltaTime) && deltaTime > 0.0f) ? deltaTime : 0.0f;
+
+    int talking = 0;
+    for (int i = 0; i < count; ++i) {
+        NpcActor *npc = &npcs[i];
+        npc->bubbleTimer = fmaxf(0.0f, npc->bubbleTimer - dt);
+        npc->chatterGap = fmaxf(0.0f, npc->chatterGap - dt);
+        if (npc->bubbleTimer > 0.0f) talking++;
+    }
+    if (!player) return;
+
+    Vector2 p = ActorCentre(player);
+    for (int i = 0; i < count && talking < CHATTER_MAX_BUBBLES; ++i) {
+        NpcActor *npc = &npcs[i];
+        if (!npc->person || npc->bubbleTimer > 0.0f || npc->chatterGap > 0.0f) continue;
+        Vector2 c = ActorCentre(&npc->actor);
+        float distSq = (c.x - p.x) * (c.x - p.x) + (c.y - p.y) * (c.y - p.y);
+        if (!isfinite(distSq) || distSq > CHATTER_RANGE * CHATTER_RANGE) continue;
+        int mood = PickChatterMood(&chatter[i], night, raining);
+        if (mood < 0) continue;
+        int lines = chatter[i].lineCount[mood];
+        if (lines > CHATTER_MAX_LINES) lines = CHATTER_MAX_LINES;
+        if (npc->rng == 0u) npc->rng = 1u;
+        int pick = (int)(NextNpcRandom(&npc->rng) % (unsigned int)lines);
+        // Something different from last time, when there's a choice.
+        if (lines > 1 && mood == npc->bubbleMood && pick == npc->bubbleLine) {
+            pick = (pick + 1) % lines;
+        }
+        npc->bubbleMood = mood;
+        npc->bubbleLine = pick;
+        npc->bubbleTimer = CHATTER_BUBBLE_TIME;
+        float gap = (float)(NextNpcRandom(&npc->rng) % 1001u) / 1000.0f;
+        npc->chatterGap = CHATTER_BUBBLE_TIME + CHATTER_GAP_MIN + (CHATTER_GAP_MAX - CHATTER_GAP_MIN) * gap;
+        talking++;
+    }
 }

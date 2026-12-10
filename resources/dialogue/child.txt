@@ -13,3 +13,19 @@ LINES
 2
 The guard up north says there are slimes in the Old Wood.
 I bet I could squash one. Mum says I'm not allowed to try.
+
+CHATTER
+3
+I bet I can climb that tree!
+Have you seen any treasure?
+Race you to the well!
+
+CHATTER NIGHT
+2
+I'm not tired. Not even a bit.
+Look! A shooting star!
+
+CHATTER RAIN
+2
+I'm going to jump in every puddle!
+Rain, rain, stay all day!

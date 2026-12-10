@@ -14,3 +14,19 @@ LINES
 2
 Saw a giant one once, big as a hay cart.
 Or it was a hay cart. My eyes weren't what they were.
+
+CHATTER
+3
+Keep your boots dry, young one.
+Thirty years on that road.
+Sword arm loose. Remember.
+
+CHATTER NIGHT
+2
+Old bones don't sleep much.
+Nights like this, I miss the watch.
+
+CHATTER RAIN
+2
+Rain. My old knee knew it.
+Dry boots, I told you!

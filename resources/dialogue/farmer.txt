@@ -13,3 +13,19 @@ LINES
 2
 Some say turnips are dull. Those folk have never grown one.
 Each one's different, if you look close enough.
+
+CHATTER
+3
+Mind the turnips!
+Good soil, this. Best around.
+Spring's been kind to us.
+
+CHATTER NIGHT
+2
+Early to bed, early to till.
+Foxes about tonight. Watch out.
+
+CHATTER RAIN
+2
+Rain! The turnips will love this.
+A good soak, that's what we need.

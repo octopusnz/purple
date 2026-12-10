@@ -20,6 +20,7 @@
 #include "npc.h"
 #include "particles.h"
 #include "weather.h"
+#include "daynight.h"
 #include "savegame.h"
 #include "tilemap.h"
 #include "resource.h"
@@ -93,6 +94,14 @@
 #define RAIN_FALL_SPEED 320.0f
 #define FOG_BANKS 10
 #define KEY_DEBUG_WEATHER KEY_F1
+#define KEY_DEBUG_CLOCK KEY_F2
+// At night, house windows glow (these Tiny Town wall pieces are windows)
+// and the player carries a little light, added over the darkness.
+#define ART_WINDOW_WOOD 1084
+#define ART_WINDOW_STONE 1088
+#define WINDOW_GLOW ((Color){255, 185, 90, 150})
+#define LANTERN_GLOW ((Color){255, 215, 160, 45})
+#define LANTERN_RADIUS 80.0f
 // Standing people shift their weight: a one-pixel bob, this often.
 #define NPC_IDLE_PERIOD 1.6f
 
@@ -579,6 +588,92 @@ static void DrawWeatherFront(const Weather *weather, Rectangle view, double time
     }
 }
 
+// Daylight over view (world space): the time of day's tint, multiplied in.
+static void DrawDaylight(float hour, Rectangle view)
+{
+    Color tint = DaylightTint(hour);
+    if (tint.r == 255 && tint.g == 255 && tint.b == 255) return;
+    BeginBlendMode(BLEND_MULTIPLIED);
+    DrawRectangleRec(view, tint);
+    EndBlendMode();
+}
+
+// Lights in the dark, added over the tint (night 0..1): a warm glow at
+// every window in view, with a pool of light on the ground below it, and
+// a soft light around the player.
+static void DrawNightLights(const TileMap *map, Vector2 cameraTarget, float night, Vector2 player)
+{
+    if (night <= 0.0f) return;
+    BeginBlendMode(BLEND_ADDITIVE);
+    int x0, y0, x1, y1;
+    if (VisibleTileRange(map, cameraTarget, VIEW_WIDTH, VIEW_HEIGHT, &x0, &y0, &x1, &y1)) {
+        // One row above the view too: a window just off the top still
+        // lights the ground below it.
+        if (y0 > 0) y0--;
+        for (int y = y0; y <= y1; ++y) {
+            for (int x = x0; x <= x1; ++x) {
+                int art = map->tiles[y][x];
+                if (art != ART_WINDOW_WOOD && art != ART_WINDOW_STONE) continue;
+                Vector2 pane = { ((float)x + 0.5f) * TILE_SIZE, ((float)y + 0.45f) * TILE_SIZE };
+                Vector2 pool = { pane.x, ((float)y + 1.3f) * TILE_SIZE };
+                DrawCircleGradient(pane, 22.0f, Faded(WINDOW_GLOW, night), Faded(WINDOW_GLOW, 0.0f));
+                DrawCircleGradient(pool, 26.0f, Faded(WINDOW_GLOW, night * 0.45f), Faded(WINDOW_GLOW, 0.0f));
+            }
+        }
+    }
+    DrawCircleGradient(player, LANTERN_RADIUS, Faded(LANTERN_GLOW, night), Faded(LANTERN_GLOW, 0.0f));
+    EndBlendMode();
+}
+
+// Each NPC's chatter, read from their dialogue script (none for a script
+// that won't load).
+static void LoadRoomChatter(const TileMap *map, Chatter *chatter, int count)
+{
+    for (int i = 0; i < count; ++i) {
+        LoadChatter(&chatter[i], FindResourceFile(map->npcs[i].dialogueFile));
+    }
+}
+
+// Speech bubbles over everyone making a remark: screen-space, above their
+// head, kept on screen, fading in and out.
+static void DrawChatterBubbles(Font font, const NpcActor *npcs, const Chatter *chatter, int count,
+                               Camera2D camera)
+{
+    const Color paper = { 248, 244, 230, 240 };
+    const Color edge = { 40, 32, 48, 255 };
+    for (int i = 0; i < count; ++i) {
+        const NpcActor *npc = &npcs[i];
+        if (npc->bubbleTimer <= 0.0f) continue;
+        int mood = npc->bubbleMood;
+        int line = npc->bubbleLine;
+        if (mood < 0 || mood >= CHATTER_MOOD_COUNT || line < 0 || line >= chatter[i].lineCount[mood]) continue;
+        const char *text = chatter[i].lines[mood][line];
+        float shown = CHATTER_BUBBLE_TIME - npc->bubbleTimer;
+        float alpha = fminf(1.0f, fminf(shown / 0.15f, npc->bubbleTimer / 0.3f));
+
+        const Actor *a = &npc->actor;
+        Vector2 head = GetWorldToScreen2D(
+            (Vector2){ a->position.x + a->width / 2.0f, a->position.y + a->height - ACTOR_SPRITE_SIZE },
+            camera);
+        Vector2 size = MeasureTextEx(font, text, UI_FONT_SIZE, UI_FONT_SPACING);
+        Rectangle box = { head.x - size.x / 2.0f - 10.0f, head.y - size.y - 26.0f, size.x + 20.0f, size.y + 12.0f };
+        box.x = fmaxf(8.0f, fminf(box.x, (float)SCREEN_WIDTH - box.width - 8.0f));
+        box.y = fmaxf(8.0f, box.y);
+        float bottom = box.y + box.height;
+        float tipX = fmaxf(box.x + 12.0f, fminf(head.x, box.x + box.width - 12.0f));
+
+        DrawRectangleRounded(box, 0.4f, 6, Faded(paper, alpha));
+        DrawRectangleRoundedLinesEx(box, 0.4f, 6, 2.0f, Faded(edge, alpha));
+        // The tail, pointing down at the speaker (counter-clockwise on screen).
+        DrawTriangle((Vector2){ tipX - 7.0f, bottom - 1.0f }, (Vector2){ tipX, bottom + 9.0f },
+                     (Vector2){ tipX + 7.0f, bottom - 1.0f }, Faded(edge, alpha));
+        DrawTriangle((Vector2){ tipX - 4.0f, bottom - 2.0f }, (Vector2){ tipX, bottom + 5.0f },
+                     (Vector2){ tipX + 4.0f, bottom - 2.0f }, Faded(paper, alpha));
+        DrawTextEx(font, text, (Vector2){ box.x + 10.0f, box.y + 6.0f }, UI_FONT_SIZE, UI_FONT_SPACING,
+                   Faded(edge, alpha));
+    }
+}
+
 // HUD text, with a dark drop shadow so it reads over light ground.
 static void DrawHudText(Font font, const char *text, Vector2 position, Color color)
 {
@@ -784,6 +879,9 @@ int main(void)
     unsigned int roomSeed = (unsigned int)time(NULL);
     NpcActor npcs[TILEMAP_MAX_NPCS];
     int npcCount = SpawnNpcActors(&map, npcs, TILEMAP_MAX_NPCS, roomSeed++);
+    // What they say in passing (static: 24 NPCs' chatter is about 10 KB).
+    static Chatter chatter[TILEMAP_MAX_NPCS];
+    LoadRoomChatter(&map, chatter, npcCount);
 
     PlayerCombat playerCombat;
     ResetPlayerCombat(&playerCombat, &save);
@@ -796,6 +894,9 @@ int main(void)
     // isn't drawn indoors); it isn't saved.
     Weather weather;
     InitWeather(&weather, roomSeed ^ 0x5bd1e995u);
+    // Time of day, likewise running on everywhere and not saved.
+    DayClock dayClock;
+    InitDayClock(&dayClock, DAY_START_HOUR);
     // Set when the player is defeated: closing the defeat message then
     // respawns them at the room's entry point.
     int respawnPending = 0;
@@ -901,6 +1002,10 @@ int main(void)
                     enemies[i].actor.width, enemies[i].actor.height };
             }
             UpdateNpcActors(npcs, npcCount, &player, &map, npcBlockers, npcBlockerCount, frameTime);
+            // They remark on the night and the rain indoors too (they can
+            // see out of the windows).
+            UpdateChatter(npcs, chatter, npcCount, &player, NightAmount(dayClock.hour) > 0.5f,
+                          WeatherRain(&weather) > 0.15f, frameTime);
             for (int i = 0; i < npcCount; ++i) {
                 npcBoxes[i] = (Rectangle){ npcs[i].actor.position.x, npcs[i].actor.position.y,
                                            npcs[i].actor.width, npcs[i].actor.height };
@@ -954,6 +1059,7 @@ int main(void)
                     // People turn to look at whoever talks to them;
                     // signposts stay put.
                     TurnNpcToward(&npcs[who], &player);
+                    HushNpc(&npcs[who]);
                     pendingShop = FindShop(npc->shop);
                     const char *dialoguePath = FindResourceFile(npc->dialogueFile);
                     // Their first conversation this session, then a
@@ -1053,6 +1159,7 @@ int main(void)
                     lastTileX = pendingSpawnTileX;
                     lastTileY = pendingSpawnTileY;
                     npcCount = SpawnNpcActors(&map, npcs, TILEMAP_MAX_NPCS, roomSeed++);
+                    LoadRoomChatter(&map, chatter, npcCount);
                     enemyCount = SpawnEnemies(&map, enemies, TILEMAP_MAX_ENEMIES, roomSeed++);
                     ClearParticles(&particles);
                     goldDropCount = 0;
@@ -1158,11 +1265,14 @@ int main(void)
         // someone talks), topped up around the part of the map in view.
         float particleTime = ClampFrameTime(GetFrameTime());
         UpdateWeather(&weather, GetFrameTime());
+        AdvanceDayClock(&dayClock, GetFrameTime());
 #ifndef NDEBUG
-        // Debug builds only: step through the weathers to see each one.
+        // Debug builds only: step through the weathers to see each one,
+        // and jump the clock on two hours.
         if (IsKeyPressed(KEY_DEBUG_WEATHER)) {
             SetWeather(&weather, (WeatherKind)((weather.kind + 1) % WEATHER_KIND_COUNT));
         }
+        if (IsKeyPressed(KEY_DEBUG_CLOCK)) AdvanceDayClock(&dayClock, DAY_LENGTH / 12.0f);
 #endif
         UpdateParticles(&particles, particleTime);
         // Only over the map: a small room doesn't fill the screen.
@@ -1172,9 +1282,14 @@ int main(void)
                          (float)VIEW_WIDTH, (float)VIEW_HEIGHT },
             (Rectangle){ 0.0f, 0.0f, mapWidthPx, mapHeightPx });
         float rain = map.outdoors ? WeatherRain(&weather) : 0.0f;
+        float night = map.outdoors ? NightAmount(dayClock.hour) : 0.0f;
         // Butterflies and fireflies take shelter from the rain (the ones
-        // out already finish their flight).
-        UpdateAmbient(&particles, rain > 0.15f ? AMBIENT_NONE : map.ambient, view);
+        // out already finish their flight), and at night fireflies come out
+        // where butterflies flew by day.
+        AmbientKind ambientNow = map.ambient;
+        if (ambientNow == AMBIENT_BUTTERFLIES && night > 0.6f) ambientNow = AMBIENT_FIREFLIES;
+        if (rain > 0.15f) ambientNow = AMBIENT_NONE;
+        UpdateAmbient(&particles, ambientNow, view);
         EmitRainSplashes(&particles, view, rain, particleTime);
 
         // Draw
@@ -1217,7 +1332,11 @@ int main(void)
             DrawRectangleRec(view, CANOPY_SHADE);
             EndBlendMode();
         }
-        if (map.outdoors) DrawWeatherSky(&weather, view);
+        if (map.outdoors) {
+            DrawDaylight(dayClock.hour, view);
+            DrawWeatherSky(&weather, view);
+            DrawNightLights(&map, camera.target, night, playerCenter);
+        }
         DrawParticles(&particles, 0);
         if (map.outdoors) DrawWeatherFront(&weather, view, now);
         EndMode2D();
@@ -1226,11 +1345,17 @@ int main(void)
         // Debug builds only; the production build defines NDEBUG.
         DrawFPS(SCREEN_WIDTH - 90, 10);
         DrawText(TextFormat("F1 WEATHER: %s", WeatherName(weather.kind)), SCREEN_WIDTH - 200, 34, 16, LIME);
+        char clockText[8];
+        DrawText(TextFormat("F2 TIME: %s", FormatClock(dayClock.hour, clockText, (int)sizeof(clockText))),
+                 SCREEN_WIDTH - 200, 54, 16, LIME);
 #endif
         DrawHudText(dialogueFont, TextFormat("ITEMS: %d", save.itemCount), (Vector2){10.0f, 8.0f},
                     (Color){220, 220, 230, 255});
         DrawHealth(&playerCombat);
         DrawPurse(dialogueFont, &save, &art);
+        if (gameState == STATE_EXPLORING) {
+            DrawChatterBubbles(dialogueFont, npcs, chatter, npcCount, camera);
+        }
 
         if (gameState == STATE_TRANSITIONING) {
             float progress = fadeTimer / FADE_DURATION;

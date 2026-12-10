@@ -15,3 +15,19 @@ LINES
 2
 The Watch tells me the Old Wood road is busy again.
 Busy with slimes, I gather. Do be careful out there.
+
+CHATTER
+3
+Lovely day in Lilac Hollow!
+Welcome, welcome, one and all!
+The gardens look splendid.
+
+CHATTER NIGHT
+2
+The town sleeps soundly tonight.
+Lilac Hollow by lamplight. Lovely.
+
+CHATTER RAIN
+2
+Rain is good for the gardens!
+A town that blooms needs rain.
