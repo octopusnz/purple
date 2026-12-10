@@ -261,11 +261,12 @@ The project includes 285 unit tests covering:
   transition), `NPCS` (with optional sprites and shops), `ITEMS`, and optional `ENEMIES` sections
   (valid and malformed input)
 - The shipped maps: only known art, slimes only in the Old Wood and away from its
-  entrance, every shopkeeper runs a real shop, every NPC's dialogue loads (people have at
-  least three conversations, signs one) and they can be reached, every door lands on open ground and has a way back, every shop and home
-  can be entered from town, a new game's spawn is open ground, item ids are unique and
-  don't clash with shop wares, every dialogue line fits the dialogue box, and no shown text
-  uses a character the font lacks
+  entrance, every shopkeeper runs a real shop, every NPC's dialogue loads (people have
+  at least three conversations, signs one) and they can be reached, every door lands on
+  open ground and has a way back, every shop and home can be entered from town, a new
+  game's spawn is open ground, item ids are unique and don't clash with shop wares,
+  every dialogue line fits the dialogue box, and no shown text uses a character the font
+  lacks
 - Dialogue script parsing, including scripts with several conversations (valid and
   malformed input), and choosing a conversation (the first on a first talk, never the
   same twice in a row)
