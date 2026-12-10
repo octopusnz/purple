@@ -63,6 +63,24 @@ by `tools/leakcheck.sh`: `leaks` on macOS (built in), Valgrind on Linux, or
 LeakSanitizer when Valgrind isn't installed. Set `LEAKCHECK_TOOL=leaks|valgrind|lsan`
 to pick one yourself. The report is saved under `logs/leaks_*.log`.
 
+### Continuous Integration
+
+Every push to `main` and every pull request runs [.github/workflows/ci.yml](.github/workflows/ci.yml):
+a lint job (shellcheck, actionlint, the Python map generator), then the production
+build, unit tests and leak checks on Linux (Valgrind and LeakSanitizer) and macOS
+(`leaks`). `tools/ci/install-deps.sh` installs the pinned raylib and Unity versions
+on a fresh machine.
+
+To check workflow changes before pushing them (`brew install actionlint act`, with
+Docker running):
+
+```bash
+actionlint                                                        # syntax, expressions, shellcheck of run: steps
+act push -j linux -P ubuntu-24.04=catthehacker/ubuntu:act-24.04   # run the Linux job locally
+```
+
+act runs only the Linux jobs; the macOS job runs on GitHub.
+
 ### Fuzz Testing
 
 ```bash
@@ -262,6 +280,8 @@ purple/
 ├── compile.sh               # Linux build script (production/debug/test/leaks/fuzz modes)
 ├── compile-mac.sh           # macOS (Homebrew) build script, same modes
 ├── .clang-tidy              # clang-tidy checks and the project headers it lints
+├── .github/workflows/ci.yml  # CI: lint, then build/test/leak-check on Linux and macOS
+├── tools/ci/install-deps.sh # Installs the toolchain, raylib and Unity on a fresh machine (CI)
 ├── tools/leakcheck.sh       # Picks and runs the platform's leak checker (for --leaks)
 ├── tools/mapgen/            # Map generator (mapgen.py) and the town's layouts (layouts.py)
 ├── fuzz/

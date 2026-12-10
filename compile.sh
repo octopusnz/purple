@@ -15,10 +15,24 @@ IFS=$' \t\n'
 
 # Enable alias expansion in non-interactive shell
 shopt -s expand_aliases
-alias gcc='/usr/local/bin/gcc'
-alias clang='/usr/local/bin/clang'
-alias clang-tidy='/usr/local/bin/clang-tidy'
-alias scan-build='/usr/local/bin/scan-build'
+# Prefer a locally built toolchain in /usr/local/bin; fall back to whatever
+# is on PATH (a distro's packages, or a CI runner's).
+find_tool() {
+    if [ -x "/usr/local/bin/$1" ]; then
+        echo "/usr/local/bin/$1"
+    else
+        command -v "$1" 2>/dev/null || echo "$1"
+    fi
+}
+# Expanded once, here, on purpose: each tool's path is looked up at startup.
+# shellcheck disable=SC2139
+alias gcc="$(find_tool gcc)"
+# shellcheck disable=SC2139
+alias clang="$(find_tool clang)"
+# shellcheck disable=SC2139
+alias clang-tidy="$(find_tool clang-tidy)"
+# shellcheck disable=SC2139
+alias scan-build="$(find_tool scan-build)"
 
 # Cleanup handler: kill background fuzz progress indicator on any exit or interrupt
 FUZZ_PROGRESS_PID=""
