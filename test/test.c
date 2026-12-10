@@ -2584,6 +2584,40 @@ void test_ShippedDialogue_LinesFitTheDialogueBox(void) {
     }
 }
 
+// Printable ASCII characters the Orbitron font has no glyph for (found by
+// loading it as main.c does: raylib reports 94 of 95). Text using one
+// would show '?' in its place.
+#define FONT_MISSING_GLYPHS "^"
+
+static void AssertFontCanDraw(const char *text) {
+    TEST_ASSERT_NULL_MESSAGE(strpbrk(text, FONT_MISSING_GLYPHS), text);
+}
+
+void test_ShippedText_UsesOnlyCharactersTheFontHas(void) {
+    // Everything the game shows from data: dialogue lines, item names
+    // (shown on pickup), and shop titles and ware names.
+    static TileMap map;
+    for (size_t m = 0; m < SHIPPED_MAP_COUNT; ++m) {
+        LoadShippedMap(&map, SHIPPED_MAPS[m]);
+        for (int i = 0; i < map.npcCount; ++i) {
+            char path[512];
+            snprintf(path, sizeof(path), "%s/%s", find_resource_directory(),
+                     map.npcs[i].dialogueFile);
+            Dialogue dialogue;
+            TEST_ASSERT_TRUE_MESSAGE(LoadDialogue(&dialogue, path), map.npcs[i].dialogueFile);
+            for (int l = 0; l < dialogue.lineCount; ++l) AssertFontCanDraw(dialogue.lines[l]);
+        }
+        for (int i = 0; i < map.itemCount; ++i) AssertFontCanDraw(map.items[i].name);
+    }
+    const char *const shops[] = { "general", "smithy", "apothecary" };
+    for (size_t s = 0; s < sizeof(shops) / sizeof(shops[0]); ++s) {
+        const Shop *shop = FindShop(shops[s]);
+        TEST_ASSERT_NOT_NULL(shop);
+        AssertFontCanDraw(shop->title);
+        for (int w = 0; w < shop->wareCount; ++w) AssertFontCanDraw(shop->wares[w].name);
+    }
+}
+
 // ==================== Combat ====================
 
 // An open w x h room (all walkable), built in memory.
@@ -3900,6 +3934,7 @@ int main(void) {
     RUN_TEST(test_ShippedMaps_ItemsLieOnOpenGround);
     RUN_TEST(test_ShippedMaps_ItemIdsAreUniqueAndClearOfShopWares);
     RUN_TEST(test_ShippedDialogue_LinesFitTheDialogueBox);
+    RUN_TEST(test_ShippedText_UsesOnlyCharactersTheFontHas);
     RUN_TEST(test_InitPlayerCombat_FullHealthNoTimers);
     RUN_TEST(test_TryStartAttack_RespectsSwingAndCooldown);
     RUN_TEST(test_TryStartAttack_NotWhenDefeatedOrNull);

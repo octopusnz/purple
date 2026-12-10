@@ -236,7 +236,7 @@ purple/
 
 ### Unit Tests
 
-The project includes 274 unit tests covering:
+The project includes 275 unit tests covering:
 
 - Actor movement, tile collision resolution, corner assist through doorways, and
   walk-cycle animation
@@ -252,7 +252,8 @@ The project includes 274 unit tests covering:
   entrance, every shopkeeper runs a real shop, every NPC's dialogue loads and they can
   be reached, every door lands on open ground and has a way back, every shop and home
   can be entered from town, a new game's spawn is open ground, item ids are unique and
-  don't clash with shop wares, and every dialogue line fits the dialogue box
+  don't clash with shop wares, every dialogue line fits the dialogue box, and no shown text
+  uses a character the font lacks (`^`)
 - Dialogue script parsing (valid and malformed input)
 - Save-game persistence, including gold and potions and saves from before gold existed
   (valid and malformed input)
