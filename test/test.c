@@ -4697,14 +4697,22 @@ void test_LoadTileMap_RejectsBadNpcSprite(void) {
 
 void test_LoadTileMap_AcceptsMaxNpcs(void) {
     char text[2048];
+    // Each snprintf's return is checked before it moves the write position,
+    // so a larger TILEMAP_MAX_NPCS fails the test instead of overflowing text.
+    size_t used = 0;
     int n = snprintf(text, sizeof(text),
                      "WIDTH 24\nHEIGHT 1\nTILES\n0%s\nCOLLISION\n0%s\nWARPS\n0\nNPCS\n%d\n",
                      ",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0",
                      ",0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0", TILEMAP_MAX_NPCS);
+    TEST_ASSERT_TRUE(n >= 0 && (size_t)n < sizeof(text) - used);
+    used += (size_t)n;
     for (int i = 0; i < TILEMAP_MAX_NPCS; ++i) {
-        n += snprintf(text + n, sizeof(text) - (size_t)n, "%d,0,dialogue/a.txt,%d\n", i, 2084 + i);
+        n = snprintf(text + used, sizeof(text) - used, "%d,0,dialogue/a.txt,%d\n", i, 2084 + i);
+        TEST_ASSERT_TRUE(n >= 0 && (size_t)n < sizeof(text) - used);
+        used += (size_t)n;
     }
-    snprintf(text + n, sizeof(text) - (size_t)n, "ITEMS\n0\n");
+    n = snprintf(text + used, sizeof(text) - used, "ITEMS\n0\n");
+    TEST_ASSERT_TRUE(n >= 0 && (size_t)n < sizeof(text) - used);
     const char *path = WriteTempMapFile(text);
     TEST_ASSERT_NOT_NULL(path);
     TileMap map;
