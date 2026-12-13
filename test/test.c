@@ -380,7 +380,6 @@ void test_RaylibVersion_AtLeastSix(void) {
      */
     TEST_ASSERT_GREATER_OR_EQUAL(6, RAYLIB_VERSION_MAJOR);
     TEST_ASSERT_EQUAL_INT(1, TEXTURE_FILTER_BILINEAR);
-    TEST_ASSERT_EQUAL_INT(0, LOG_WARNING > LOG_INFO ? 0 : 0);  /* LOG_WARNING > LOG_INFO */
     TEST_ASSERT_TRUE(LOG_WARNING > LOG_INFO);
 }
 
@@ -4035,7 +4034,7 @@ void test_UpdateChatter_PeopleNearbyPipeUp(void) {
     AddNpc(&map, 6, 6, NPC_SIGN_SPRITE, "");      // a sign, near
     NpcActor npcs[3];
     SpawnNpcActors(&map, npcs, 3, 4u);
-    Chatter chatter[3] = { ChattyLines(), ChattyLines(), ChattyLines() };
+    const Chatter chatter[3] = { ChattyLines(), ChattyLines(), ChattyLines() };
     Actor player = ActorAtTile(7, 5, DIR_LEFT);
     int spoke[3] = { 0, 0, 0 };
     for (int frame = 0; frame < (int)(60.0f * (CHATTER_FIRST_MAX + 0.5f)); ++frame) {
